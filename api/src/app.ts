@@ -4,13 +4,20 @@ import type { Logger } from './lib/logger.js';
 import { createErrorHandler, notFoundHandler } from './middleware/errorHandler.js';
 import { requestIdMiddleware } from './middleware/requestId.js';
 import { createRequestLoggerMiddleware } from './middleware/requestLogger.js';
+import { createRequireAuthMiddleware } from './middleware/requireAuth.js';
+import { createAuthRouter } from './routes/auth.js';
 import { createHealthRouter, type DatabaseHealthCheck } from './routes/health.js';
+import { createJwtService } from './services/auth/jwt.js';
+import { createWsTicketStore, type WsTicketStore } from './services/auth/wsTickets.js';
 
 export interface CreateAppOptions {
   sql?: DbClient;
   checkDatabase?: DatabaseHealthCheck;
   logger: Logger;
   corsOrigin: string;
+  jwtSecret: string;
+  jwtExpiresIn?: string;
+  wsTicketStore?: WsTicketStore;
   registerTestRoutes?: (app: Express) => void;
 }
 
@@ -26,6 +33,10 @@ export function createApp(options: CreateAppOptions): Express {
       }
       await options.sql`SELECT 1`;
     });
+
+  const jwtService = createJwtService(options.jwtSecret, options.jwtExpiresIn);
+  const wsTicketStore = options.wsTicketStore ?? createWsTicketStore();
+  const requireAuth = createRequireAuthMiddleware(jwtService);
 
   app.use((req: Request, res: Response, next: NextFunction) => {
     res.setHeader('Access-Control-Allow-Origin', options.corsOrigin);
@@ -44,6 +55,14 @@ export function createApp(options: CreateAppOptions): Express {
   app.use(express.json({ limit: '100kb' }));
 
   app.use(createHealthRouter(checkDatabase));
+  app.use(
+    createAuthRouter({
+      sql: options.sql,
+      jwtService,
+      wsTicketStore,
+      requireAuth
+    })
+  );
 
   if (options.registerTestRoutes) {
     options.registerTestRoutes(app);

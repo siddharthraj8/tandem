@@ -6,6 +6,8 @@ import { createApp } from '../src/app.js';
 import { badRequest } from '../src/lib/errors.js';
 import { createLogger } from '../src/lib/logger.js';
 
+const TEST_JWT_SECRET = 'test-jwt-secret-that-is-at-least-32-chars';
+
 describe('API health, request-id logging, and error handler', () => {
   it('returns 200 on /health and echoes valid x-request-id', async () => {
     const logs: string[] = [];
@@ -17,6 +19,7 @@ describe('API health, request-id logging, and error handler', () => {
     const app = createApp({
       logger,
       corsOrigin: 'http://localhost:5173',
+      jwtSecret: TEST_JWT_SECRET,
       checkDatabase: async () => {}
     });
 
@@ -44,6 +47,7 @@ describe('API health, request-id logging, and error handler', () => {
     const app = createApp({
       logger,
       corsOrigin: 'http://localhost:5173',
+      jwtSecret: TEST_JWT_SECRET,
       checkDatabase: async () => {
         throw new Error('Connection refused');
       }
@@ -67,6 +71,7 @@ describe('API health, request-id logging, and error handler', () => {
     const app = createApp({
       logger,
       corsOrigin: 'http://localhost:5173',
+      jwtSecret: TEST_JWT_SECRET,
       checkDatabase: async () => {},
       registerTestRoutes: (expressApp) => {
         expressApp.get('/app-error', () => {

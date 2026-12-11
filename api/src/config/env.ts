@@ -18,6 +18,8 @@ const envSchema = z.object({
       'TEST_DATABASE_URL must be a Postgres connection string'
     )
     .optional(),
+  JWT_SECRET: z.string().min(32),
+  JWT_EXPIRES_IN: z.string().min(1).default('7d'),
   CORS_ORIGIN: z.string().min(1).default('http://localhost:5173'),
   LOG_LEVEL: z.enum(['debug', 'info', 'warn', 'error', 'silent']).default('info')
 });

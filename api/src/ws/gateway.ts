@@ -6,6 +6,8 @@ import {
   committedOpSchema,
   MAX_REPLAY_OPS,
   MAX_WS_MESSAGE_BYTES,
+  PRESENCE_BROADCAST_HZ,
+  PRESENCE_RATE_LIMIT_PER_SEC,
   WS_HEARTBEAT_TIMEOUT_MS,
   WS_OP_RATE_LIMIT_PER_SEC,
   type BoardRole,
@@ -20,6 +22,8 @@ import type { Logger } from '../lib/logger.js';
 import type { WsTicketStore } from '../services/auth/wsTickets.js';
 import { loadBoardSnapshot } from '../services/boards/stateService.js';
 import { createOpEngine } from '../services/ops/opEngine.js';
+import { PresenceManager } from './presence.js';
+import { createSlidingWindowLimiter, type SlidingWindowLimiter } from './rateLimit.js';
 import { RoomManager, type RoomSession, type ServerOpMessage } from './rooms.js';
 
 export interface CreateWsGatewayOptions {
@@ -31,6 +35,8 @@ export interface CreateWsGatewayOptions {
   heartbeatTimeoutMs?: number;
   heartbeatCheckIntervalMs?: number;
   opRateLimitPerSec?: number;
+  presenceRateLimitPerSec?: number;
+  presenceBroadcastHz?: number;
   maxMessageBytes?: number;
   onPresenceMessage?: (
     session: RoomSession,
@@ -41,6 +47,7 @@ export interface CreateWsGatewayOptions {
 
 export interface WsGateway {
   rooms: RoomManager;
+  presence: PresenceManager;
   notifyMemberRoleChanged(boardId: string, userId: string, role: BoardRole): void;
   notifyMemberRemoved(boardId: string, userId: string): void;
   close(): Promise<void>;
@@ -49,7 +56,8 @@ export interface WsGateway {
 interface SocketSession extends RoomSession {
   ws: WebSocket;
   lastSeenAtMs: number;
-  opTimestampsMs: number[];
+  opLimiter: SlidingWindowLimiter;
+  presenceLimiter: SlidingWindowLimiter;
 }
 
 interface ReplayQueryRow {
@@ -93,9 +101,18 @@ export function createWsGateway(options: CreateWsGatewayOptions): WsGateway {
   const heartbeatCheckIntervalMs =
     options.heartbeatCheckIntervalMs ?? Math.max(50, Math.min(5_000, Math.floor(heartbeatTimeoutMs / 3)));
   const opRateLimitPerSec = options.opRateLimitPerSec ?? WS_OP_RATE_LIMIT_PER_SEC;
+  const presenceRateLimitPerSec =
+    options.presenceRateLimitPerSec ?? PRESENCE_RATE_LIMIT_PER_SEC;
+  const presenceBroadcastHz = options.presenceBroadcastHz ?? PRESENCE_BROADCAST_HZ;
   const maxMessageBytes = options.maxMessageBytes ?? MAX_WS_MESSAGE_BYTES;
 
   const rooms = new RoomManager();
+  const presence = new PresenceManager({
+    rooms,
+    now,
+    broadcastHz: presenceBroadcastHz,
+    rateLimitPerSec: presenceRateLimitPerSec
+  });
   const opEngine = createOpEngine(options.sql);
   const allSessions = new Set<SocketSession>();
 
@@ -121,16 +138,21 @@ export function createWsGateway(options: CreateWsGatewayOptions): WsGateway {
     lastSeq: number
   ): Promise<
     | { kind: 'forbidden' }
-    | { kind: 'replay'; ops: CommittedOpEnvelope[]; seq: number }
-    | { kind: 'snapshot'; state: Awaited<ReturnType<typeof loadBoardSnapshot>>['state']; seq: number }
+    | { kind: 'replay'; role: BoardRole; ops: CommittedOpEnvelope[]; seq: number }
+    | {
+        kind: 'snapshot';
+        role: BoardRole;
+        state: Awaited<ReturnType<typeof loadBoardSnapshot>>['state'];
+        seq: number;
+      }
   > {
     const catchup = await options.sql.begin(
       'ISOLATION LEVEL REPEATABLE READ READ ONLY',
       async (tx) => {
         const txSql = tx as unknown as postgres.Sql;
 
-        const boardRows = await txSql<{ seq: string | number }[]>`
-          SELECT b.seq
+        const boardRows = await txSql<{ seq: string | number; role: BoardRole }[]>`
+          SELECT b.seq, bm.role
           FROM boards b
           JOIN board_members bm ON bm.board_id = b.id AND bm.user_id = ${userId}
           WHERE b.id = ${boardId} AND b.deleted_at IS NULL
@@ -142,7 +164,7 @@ export function createWsGateway(options: CreateWsGatewayOptions): WsGateway {
 
         const currentSeq = Number(boardRow.seq);
         if (lastSeq > currentSeq || currentSeq - lastSeq > MAX_REPLAY_OPS) {
-          return { kind: 'need_snapshot' as const, seq: currentSeq };
+          return { kind: 'need_snapshot' as const, role: boardRow.role, seq: currentSeq };
         }
 
         const opRows = await txSql<ReplayQueryRow[]>`
@@ -168,6 +190,7 @@ export function createWsGateway(options: CreateWsGatewayOptions): WsGateway {
 
         return {
           kind: 'replay' as const,
+          role: boardRow.role,
           ops,
           seq: currentSeq
         };
@@ -179,26 +202,14 @@ export function createWsGateway(options: CreateWsGatewayOptions): WsGateway {
     }
 
     const snapshot = await loadBoardSnapshot(options.sql, boardId, userId);
+    const role =
+      snapshot.state.members.find((m) => m.userId === userId)?.role ?? catchup.role;
     return {
       kind: 'snapshot',
+      role,
       state: snapshot.state,
       seq: snapshot.seq
     };
-  }
-
-  function isOpRateLimited(session: SocketSession, currentTimeMs: number): boolean {
-    const windowStart = currentTimeMs - 1_000;
-    while (
-      session.opTimestampsMs.length > 0 &&
-      session.opTimestampsMs[0]! <= windowStart
-    ) {
-      session.opTimestampsMs.shift();
-    }
-    if (session.opTimestampsMs.length >= opRateLimitPerSec) {
-      return true;
-    }
-    session.opTimestampsMs.push(currentTimeMs);
-    return false;
   }
 
   async function handleHello(
@@ -208,6 +219,7 @@ export function createWsGateway(options: CreateWsGatewayOptions): WsGateway {
     if (session.boardId && session.boardId !== msg.boardId) {
       const oldBoardId = session.boardId;
       rooms.leave(session);
+      presence.leaveSession(oldBoardId, session.id);
       options.onSessionLeave?.(session, oldBoardId);
     }
 
@@ -230,6 +242,8 @@ export function createWsGateway(options: CreateWsGatewayOptions): WsGateway {
         return;
       }
 
+      session.role = catchup.role;
+
       if (catchup.kind === 'replay') {
         session.send({
           type: 'replay',
@@ -245,6 +259,7 @@ export function createWsGateway(options: CreateWsGatewayOptions): WsGateway {
       }
 
       rooms.finishHello(msg.boardId, session, catchup.seq);
+      presence.joinSession(msg.boardId, session);
     } catch (err) {
       rooms.leave(session);
       throw err;
@@ -265,7 +280,7 @@ export function createWsGateway(options: CreateWsGatewayOptions): WsGateway {
       return;
     }
 
-    if (isOpRateLimited(session, now())) {
+    if (!session.opLimiter.tryAcquire(now())) {
       session.send({
         type: 'error',
         code: 'RATE_LIMITED',
@@ -370,6 +385,26 @@ export function createWsGateway(options: CreateWsGatewayOptions): WsGateway {
           });
           return;
         }
+        if (!session.presenceLimiter.tryAcquire(now())) {
+          session.send({
+            type: 'error',
+            code: 'RATE_LIMITED',
+            message: 'Rate limit exceeded for presence.'
+          });
+          return;
+        }
+        if (session.role === 'viewer' && (msg.editingCardId != null || msg.drag != null)) {
+          session.send({
+            type: 'error',
+            code: 'FORBIDDEN',
+            message: 'You can view this board. Ask the owner for edit access.'
+          });
+          return;
+        }
+        presence.updateSession(session.boardId, session, {
+          editingCardId: msg.editingCardId,
+          drag: msg.drag
+        });
         options.onPresenceMessage?.(session, msg);
         return;
     }
@@ -403,7 +438,8 @@ export function createWsGateway(options: CreateWsGatewayOptions): WsGateway {
         bufferedWhileHello: [],
         ws,
         lastSeenAtMs: now(),
-        opTimestampsMs: [],
+        opLimiter: createSlidingWindowLimiter(opRateLimitPerSec),
+        presenceLimiter: createSlidingWindowLimiter(presenceRateLimitPerSec),
         send(message: ServerMessage) {
           sendJson(ws, message);
         },
@@ -445,6 +481,7 @@ export function createWsGateway(options: CreateWsGatewayOptions): WsGateway {
         allSessions.delete(session);
         rooms.leave(session);
         if (leftBoardId) {
+          presence.leaveSession(leftBoardId, session.id);
           options.onSessionLeave?.(session, leftBoardId);
         }
       });
@@ -468,6 +505,7 @@ export function createWsGateway(options: CreateWsGatewayOptions): WsGateway {
         allSessions.delete(session);
         rooms.leave(session);
         if (leftBoardId) {
+          presence.leaveSession(leftBoardId, session.id);
           options.onSessionLeave?.(session, leftBoardId);
         }
         session.ws.terminate();
@@ -478,17 +516,23 @@ export function createWsGateway(options: CreateWsGatewayOptions): WsGateway {
 
   return {
     rooms,
+    presence,
 
     notifyMemberRoleChanged(boardId: string, userId: string, role: BoardRole): void {
       rooms.notifyMemberRoleChanged(boardId, userId, role);
+      if (role === 'viewer') {
+        presence.clearUserEphemeralState(boardId, userId);
+      }
     },
 
     notifyMemberRemoved(boardId: string, userId: string): void {
       rooms.notifyMemberRemoved(boardId, userId);
+      presence.removeUserFromBoard(boardId, userId);
     },
 
     async close(): Promise<void> {
       clearInterval(heartbeatTimer);
+      presence.close();
       options.server.off('upgrade', handleUpgrade);
       for (const session of allSessions) {
         rooms.leave(session);

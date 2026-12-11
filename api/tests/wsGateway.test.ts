@@ -409,7 +409,9 @@ describe('WebSocket gateway', () => {
     });
     const viewerReject = await viewerClient.nextMessage((m) => m.type === 'reject');
     expect(viewerReject).toMatchObject({ type: 'reject', code: 'FORBIDDEN' });
-    expect(editorClient.messages.length).toBe(editorMsgCountBefore);
+    expect(
+      editorClient.messages.slice(editorMsgCountBefore).filter((m) => m.type === 'op')
+    ).toEqual([]);
 
     const parallelOps = Array.from({ length: 10 }, (_, i) => ({
       client: i % 2 === 0 ? ownerClient : editorClient,

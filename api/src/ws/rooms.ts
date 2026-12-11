@@ -6,6 +6,7 @@ export interface RoomSession {
   id: string;
   userId: string;
   boardId: string | null;
+  role?: BoardRole;
   loadingHello: boolean;
   bufferedWhileHello: ServerOpMessage[];
   send(message: ServerMessage): void;
@@ -158,10 +159,23 @@ export class RoomManager {
     this.flushPendingOps(boardId, room);
   }
 
+  broadcastMessage(boardId: string, message: ServerMessage): void {
+    const room = this.rooms.get(boardId);
+    if (!room) {
+      return;
+    }
+    this.broadcastToRoom(room, message);
+  }
+
   notifyMemberRoleChanged(boardId: string, userId: string, role: BoardRole): void {
     const room = this.rooms.get(boardId);
     if (!room) {
       return;
+    }
+    for (const session of room.sessions) {
+      if (session.userId === userId) {
+        session.role = role;
+      }
     }
     this.broadcastToRoom(room, {
       type: 'member',

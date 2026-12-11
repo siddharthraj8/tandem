@@ -1,16 +1,131 @@
-import { APP_NAME, healthResponseSchema, type HealthResponse } from '@tandem/shared';
-
-const placeholderStatus: HealthResponse = healthResponseSchema.parse({
-  status: 'ok',
-  service: APP_NAME,
-  database: 'ok'
-});
+import type { AuthResponse } from '@tandem/shared';
+import { useCallback, useEffect, useState } from 'react';
+import { Button } from './components/Button';
+import { useAppRoute } from './lib/router';
+import { clearStoredSession, loadStoredSession, saveStoredSession } from './lib/session';
+import { acceptBoardInvite } from './net/apiClient';
+import { BoardShellPage } from './pages/BoardShellPage';
+import { BoardsListPage } from './pages/BoardsListPage';
+import { RegisterPage } from './pages/RegisterPage';
+import { SignInPage } from './pages/SignInPage';
 
 export function App() {
+  const { route, pathname, navigate } = useAppRoute();
+  const [session, setSession] = useState<AuthResponse | null>(() => loadStoredSession());
+  const [pendingRedirect, setPendingRedirect] = useState<string | null>(null);
+  const [inviteError, setInviteError] = useState<string | null>(null);
+
+  const handleAuthSuccess = useCallback(
+    (nextSession: AuthResponse) => {
+      saveStoredSession(nextSession);
+      setSession(nextSession);
+      const target = pendingRedirect ?? '/';
+      setPendingRedirect(null);
+      navigate(target, true);
+    },
+    [navigate, pendingRedirect]
+  );
+
+  const handleSignOut = useCallback(() => {
+    clearStoredSession();
+    setSession(null);
+    navigate('/login', true);
+  }, [navigate]);
+
+  useEffect(() => {
+    if (!session && route.kind !== 'login' && route.kind !== 'register') {
+      if (pathname !== '/') {
+        setPendingRedirect(pathname);
+      }
+      navigate('/login', true);
+      return;
+    }
+    if (session && (route.kind === 'login' || route.kind === 'register')) {
+      navigate('/', true);
+    }
+  }, [session, route.kind, pathname, navigate]);
+
+  useEffect(() => {
+    if (!session || route.kind !== 'invite') {
+      return;
+    }
+    let active = true;
+    setInviteError(null);
+    acceptBoardInvite(session.token, route.token)
+      .then((accepted) => {
+        if (active) {
+          navigate(`/boards/${accepted.boardId}`, true);
+        }
+      })
+      .catch((err) => {
+        if (active) {
+          setInviteError(err instanceof Error ? err.message : 'Could not accept invite.');
+        }
+      });
+    return () => {
+      active = false;
+    };
+  }, [session, route, navigate]);
+
+  if (!session) {
+    if (route.kind === 'register') {
+      return (
+        <RegisterPage
+          onSuccess={handleAuthSuccess}
+          onSwitchToLogin={() => navigate('/login')}
+        />
+      );
+    }
+    return (
+      <SignInPage
+        onSuccess={handleAuthSuccess}
+        onSwitchToRegister={() => navigate('/register')}
+      />
+    );
+  }
+
+  if (route.kind === 'invite') {
+    return (
+      <main className="tandem-auth-page">
+        <div className="tandem-auth-frame">
+          <section className="tandem-auth-card">
+            <h1 className="tandem-auth-title">Joining board</h1>
+            {inviteError ? (
+              <>
+                <div className="tandem-alert" role="alert">
+                  {inviteError}
+                </div>
+                <Button variant="secondary" onClick={() => navigate('/', true)}>
+                  Back to boards
+                </Button>
+              </>
+            ) : (
+              <p className="tandem-auth-subtitle">Accepting your invite...</p>
+            )}
+          </section>
+        </div>
+      </main>
+    );
+  }
+
+  if (route.kind === 'board') {
+    return (
+      <BoardShellPage
+        boardId={route.boardId}
+        session={session}
+        onBackToBoards={() => navigate('/')}
+        onSignOut={handleSignOut}
+        onUnauthorized={handleSignOut}
+      />
+    );
+  }
+
   return (
-    <main>
-      <h1>{placeholderStatus.service}</h1>
-      <p>Workspace ready</p>
-    </main>
+    <BoardsListPage
+      session={session}
+      onOpenBoard={(boardId) => navigate(`/boards/${boardId}`)}
+      onSignOut={handleSignOut}
+      onUnauthorized={handleSignOut}
+    />
   );
 }

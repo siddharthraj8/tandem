@@ -1,0 +1,231 @@
+.tandem-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  border-radius: var(--radius-control);
+  border: 1px solid transparent;
+  font-weight: 500;
+  font-size: var(--text-15);
+  line-height: 1.2;
+  cursor: pointer;
+  white-space: nowrap;
+  text-decoration: none;
+}
+
+.tandem-btn--md {
+  min-height: 38px;
+  padding: 0 14px;
+}
+
+.tandem-btn--sm {
+  min-height: 32px;
+  padding: 0 10px;
+  font-size: var(--text-13);
+}
+
+.tandem-btn--primary {
+  background-color: var(--text-ink);
+  color: var(--bg-sheet);
+}
+
+.tandem-btn--primary:hover:not(:disabled) {
+  background-color: #162036;
+}
+
+.tandem-btn--secondary {
+  background-color: var(--bg-sheet);
+  border-color: var(--border-edge);
+  color: var(--text-ink);
+}
+
+.tandem-btn--secondary:hover:not(:disabled) {
+  background-color: var(--bg-mist);
+}
+
+.tandem-btn--ghost {
+  background-color: transparent;
+  color: var(--text-ink);
+}
+
+.tandem-btn--ghost:hover:not(:disabled) {
+  background-color: var(--bg-channel);
+}
+
+.tandem-btn--danger {
+  background-color: var(--status-brick);
+  color: var(--bg-sheet);
+}
+
+.tandem-btn--danger:hover:not(:disabled) {
+  background-color: #972821;
+}
+
+.tandem-btn:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.tandem-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.tandem-field__label {
+  font-size: var(--text-13);
+  font-weight: 500;
+  color: var(--text-ink);
+}
+
+.tandem-input,
+.tandem-textarea,
+.tandem-select {
+  width: 100%;
+  background-color: var(--bg-sheet);
+  border: 1px solid var(--border-edge);
+  border-radius: var(--radius-control);
+  padding: 8px 11px;
+  font-size: var(--text-15);
+  line-height: var(--leading-body);
+  color: var(--text-ink);
+}
+
+.tandem-input {
+  min-height: 38px;
+}
+
+.tandem-textarea {
+  min-height: 112px;
+  resize: vertical;
+}
+
+.tandem-input[aria-invalid='true'],
+.tandem-textarea[aria-invalid='true'] {
+  border-color: var(--status-brick);
+}
+
+.tandem-field__error {
+  font-size: var(--text-13);
+  color: var(--status-brick);
+}
+
+.tandem-alert {
+  background-color: var(--bg-sheet);
+  border: 1px solid var(--status-brick);
+  border-left-width: 3px;
+  border-radius: var(--radius-card);
+  padding: 10px 12px;
+  font-size: var(--text-13);
+  color: var(--status-brick);
+}
+
+.tandem-marker-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: var(--text-13);
+  color: var(--text-slate);
+}
+
+.tandem-marker-badge__svg {
+  display: block;
+  flex-shrink: 0;
+}
+
+.tandem-drawer-backdrop {
+  position: fixed;
+  inset: 0;
+  background-color: rgba(30, 42, 68, 0.24);
+  display: flex;
+  justify-content: flex-end;
+  z-index: 40;
+}
+
+.tandem-drawer-panel {
+  width: min(420px, 100vw);
+  height: 100%;
+  background-color: var(--bg-sheet);
+  border-left: 1px solid var(--border-edge);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  animation: tandem-drawer-slide 170ms ease-out;
+}
+
+@keyframes tandem-drawer-slide {
+  from {
+    transform: translateX(24px);
+  }
+  to {
+    transform: translateX(0);
+  }
+}
+
+.tandem-drawer-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 16px 20px;
+  border-bottom: 1px solid var(--border-edge);
+}
+
+.tandem-drawer-title {
+  font-size: var(--text-17);
+  font-weight: 600;
+}
+
+.tandem-drawer-body {
+  padding: 20px;
+  overflow-y: auto;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.tandem-popover-anchor {
+  position: relative;
+  display: inline-flex;
+}
+
+.tandem-popover-surface {
+  position: absolute;
+  top: calc(100% + 6px);
+  z-index: 30;
+  min-width: 240px;
+  max-width: min(320px, calc(100vw - 24px));
+  background-color: var(--bg-sheet);
+  border: 1px solid var(--border-edge);
+  border-radius: var(--radius-popover);
+  padding: 12px;
+}
+
+.tandem-popover-surface--end {
+  right: 0;
+}
+
+.tandem-popover-surface--start {
+  left: 0;
+}
+
+.tandem-connection-banner {
+  background-color: var(--bg-sheet);
+  border-bottom: 1px solid var(--border-edge);
+  border-left: 3px solid var(--status-brick);
+  padding: 8px 16px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  font-size: var(--text-13);
+  color: var(--text-ink);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .tandem-drawer-panel {
+    animation: none;
+  }
+}

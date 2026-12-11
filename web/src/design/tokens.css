@@ -1,0 +1,37 @@
+:root {
+  --bg-mist: #e9edf0;
+  --bg-channel: #dde3e8;
+  --bg-sheet: #fcfdfd;
+  --text-ink: #1e2a44;
+  --text-slate: #4f5e73;
+  --border-edge: #c5ced7;
+  --status-brick: #b3322a;
+
+  --marker-0: #2f63d9;
+  --marker-1: #e3a008;
+  --marker-2: #1b8f63;
+  --marker-3: #c03577;
+  --marker-4: #6a4bd6;
+  --marker-5: #0f8b99;
+
+  --focus-ring: #2f63d9;
+
+  --font-display: 'Schibsted Grotesk', system-ui, -apple-system, sans-serif;
+  --font-body: 'Atkinson Hyperlegible Next', 'Atkinson Hyperlegible', system-ui, -apple-system, sans-serif;
+
+  --text-13: 13px;
+  --text-15: 15px;
+  --text-17: 17px;
+  --text-22: 22px;
+  --text-32: 32px;
+
+  --leading-body: 1.4;
+  --leading-title: 1.2;
+
+  --radius-channel: 12px;
+  --radius-popover: 8px;
+  --radius-card: 6px;
+  --radius-control: 6px;
+
+  --shadow-drag: 0 10px 24px rgba(30, 42, 68, 0.16);
+}

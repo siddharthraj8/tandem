@@ -4,7 +4,8 @@ import {
   createInviteInputSchema,
   renameBoardInputSchema,
   updateMemberRoleInputSchema,
-  uuidSchema
+  uuidSchema,
+  type BoardRole
 } from '@tandem/shared';
 import { Router, type Request, type RequestHandler, type Response } from 'express';
 import type { DbClient } from '../db/client.js';
@@ -20,6 +21,8 @@ export interface CreateBoardsRouterOptions {
   sql?: DbClient;
   requireAuth: RequestHandler;
   inviteNow?: () => number;
+  onMemberRoleChanged?: (boardId: string, userId: string, role: BoardRole) => void;
+  onMemberRemoved?: (boardId: string, userId: string) => void;
 }
 
 export function createBoardsRouter(options: CreateBoardsRouterOptions): Router {
@@ -98,6 +101,7 @@ export function createBoardsRouter(options: CreateBoardsRouterOptions): Router {
       targetUserId,
       input
     );
+    options.onMemberRoleChanged?.(boardId, targetUserId, member.role);
     res.status(200).json({ member });
   });
 
@@ -110,6 +114,7 @@ export function createBoardsRouter(options: CreateBoardsRouterOptions): Router {
       user.id,
       targetUserId
     );
+    options.onMemberRemoved?.(boardId, targetUserId);
     res.status(200).json(result);
   });
 

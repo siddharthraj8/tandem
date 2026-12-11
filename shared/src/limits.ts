@@ -23,5 +23,6 @@ export const WS_RECONNECT_MAX_DELAY_MS = 10_000;
 
 export const PRESENCE_RATE_LIMIT_PER_SEC = 20;
 export const PRESENCE_BROADCAST_HZ = 15;
+export const WS_OP_RATE_LIMIT_PER_SEC = 60;
 
 export const MAX_POSITION_KEY_LENGTH = 64;

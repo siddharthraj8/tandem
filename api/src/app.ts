@@ -1,3 +1,4 @@
+import type { BoardRole } from '@tandem/shared';
 import express, { type Express, type NextFunction, type Request, type Response } from 'express';
 import type { DbClient } from './db/client.js';
 import type { Logger } from './lib/logger.js';
@@ -21,6 +22,8 @@ export interface CreateAppOptions {
   jwtExpiresIn?: string;
   wsTicketStore?: WsTicketStore;
   inviteNow?: () => number;
+  onMemberRoleChanged?: (boardId: string, userId: string, role: BoardRole) => void;
+  onMemberRemoved?: (boardId: string, userId: string) => void;
   registerTestRoutes?: (app: Express) => void;
 }
 
@@ -71,7 +74,9 @@ export function createApp(options: CreateAppOptions): Express {
     createBoardsRouter({
       sql: options.sql,
       requireAuth,
-      inviteNow: options.inviteNow
+      inviteNow: options.inviteNow,
+      onMemberRoleChanged: options.onMemberRoleChanged,
+      onMemberRemoved: options.onMemberRemoved
     })
   );
   app.use(

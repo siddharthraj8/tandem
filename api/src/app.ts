@@ -9,7 +9,7 @@ import { createRequireAuthMiddleware } from './middleware/requireAuth.js';
 import { createAuthRouter } from './routes/auth.js';
 import { createBoardsRouter } from './routes/boards.js';
 import { createHealthRouter, type DatabaseHealthCheck } from './routes/health.js';
-import { createInvitesRouter } from './routes/invites.js';
+import { createInvitesRouter, type MemberJoinedEvent } from './routes/invites.js';
 import { createJwtService } from './services/auth/jwt.js';
 import { createWsTicketStore, type WsTicketStore } from './services/auth/wsTickets.js';
 
@@ -22,6 +22,7 @@ export interface CreateAppOptions {
   jwtExpiresIn?: string;
   wsTicketStore?: WsTicketStore;
   inviteNow?: () => number;
+  onMemberJoined?: (boardId: string, member: MemberJoinedEvent) => void;
   onMemberRoleChanged?: (boardId: string, userId: string, role: BoardRole) => void;
   onMemberRemoved?: (boardId: string, userId: string) => void;
   registerTestRoutes?: (app: Express) => void;
@@ -84,7 +85,8 @@ export function createApp(options: CreateAppOptions): Express {
     createInvitesRouter({
       sql: options.sql,
       requireAuth,
-      inviteNow: options.inviteNow
+      inviteNow: options.inviteNow,
+      onMemberJoined: options.onMemberJoined
     })
   );
 

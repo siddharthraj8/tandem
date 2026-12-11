@@ -1,5 +1,12 @@
 import type { BoardState, CardState, ColumnState, CommittedOpEnvelope } from './messages.js';
-import { sortOrderedItems, type RebalancedPosition } from './ordering.js';
+import type { ClientOp, CommittedOp } from './ops.js';
+import { computeInsertPosition, sortOrderedItems, type RebalancedPosition } from './ordering.js';
+
+export interface OptimisticOpInput {
+  actorId: string;
+  op: ClientOp;
+  createdAt?: string;
+}
 
 function applyColumnRebalance(
   columnsById: Record<string, ColumnState>,
@@ -49,17 +56,17 @@ function computeColumnCardOrder(
   return sortOrderedItems(columnCards).map((card) => card.id);
 }
 
-export function applyCommittedOp(state: BoardState, envelope: CommittedOpEnvelope): BoardState {
-  if (envelope.seq <= state.board.seq) {
-    return state;
-  }
-
-  const timestamp = envelope.createdAt ?? state.board.createdAt;
+function applyResolvedOp(
+  state: BoardState,
+  actorId: string,
+  timestamp: string,
+  nextSeq: number,
+  op: CommittedOp
+): BoardState {
   const nextBoard = {
     ...state.board,
-    seq: envelope.seq
+    seq: nextSeq
   };
-  const { op } = envelope;
 
   switch (op.type) {
     case 'column.create': {
@@ -153,8 +160,8 @@ export function applyCommittedOp(state: BoardState, envelope: CommittedOpEnvelop
           description: op.description,
           position: op.position,
           descVersion: op.descVersion,
-          createdBy: envelope.actorId,
-          updatedBy: envelope.actorId,
+          createdBy: actorId,
+          updatedBy: actorId,
           createdAt: timestamp,
           updatedAt: timestamp
         }
@@ -186,7 +193,7 @@ export function applyCommittedOp(state: BoardState, envelope: CommittedOpEnvelop
             title: op.title ?? existing.title,
             description: op.description ?? existing.description,
             descVersion: op.descVersion,
-            updatedBy: envelope.actorId,
+            updatedBy: actorId,
             updatedAt: timestamp
           }
         }
@@ -204,7 +211,7 @@ export function applyCommittedOp(state: BoardState, envelope: CommittedOpEnvelop
           ...existing,
           columnId: op.toColumnId,
           position: op.position,
-          updatedBy: envelope.actorId,
+          updatedBy: actorId,
           updatedAt: timestamp
         }
       };
@@ -246,6 +253,174 @@ export function applyCommittedOp(state: BoardState, envelope: CommittedOpEnvelop
           [existing.columnId]: existingOrder.filter((id) => id !== op.cardId)
         }
       };
+    }
+  }
+}
+
+export function applyCommittedOp(state: BoardState, envelope: CommittedOpEnvelope): BoardState {
+  if (envelope.seq <= state.board.seq) {
+    return state;
+  }
+
+  return applyResolvedOp(
+    state,
+    envelope.actorId,
+    envelope.createdAt ?? state.board.createdAt,
+    envelope.seq,
+    envelope.op
+  );
+}
+
+export function applyOptimisticOp(state: BoardState, input: OptimisticOpInput): BoardState {
+  const timestamp = input.createdAt ?? state.board.createdAt;
+  const { op } = input;
+
+  switch (op.type) {
+    case 'column.create': {
+      if (state.columnsById[op.columnId]) {
+        return state;
+      }
+      const orderedCols = state.columnOrder
+        .map((id) => state.columnsById[id])
+        .filter((col): col is ColumnState => col !== undefined);
+      const computed = computeInsertPosition(orderedCols, op.columnId, op.afterColumnId);
+      return applyResolvedOp(state, input.actorId, timestamp, state.board.seq, {
+        type: 'column.create',
+        columnId: op.columnId,
+        title: op.title,
+        position: computed.position,
+        ...(computed.rebalanced ? { rebalanced: computed.rebalanced } : {})
+      });
+    }
+
+    case 'column.rename': {
+      const existing = state.columnsById[op.columnId];
+      if (!existing) {
+        return state;
+      }
+      return applyResolvedOp(state, input.actorId, timestamp, state.board.seq, {
+        type: 'column.rename',
+        columnId: op.columnId,
+        title: op.title,
+        previousTitle: existing.title
+      });
+    }
+
+    case 'column.move': {
+      const existing = state.columnsById[op.columnId];
+      if (!existing) {
+        return state;
+      }
+      const orderedCols = state.columnOrder
+        .map((id) => state.columnsById[id])
+        .filter((col): col is ColumnState => col !== undefined);
+      const computed = computeInsertPosition(orderedCols, op.columnId, op.afterColumnId);
+      return applyResolvedOp(state, input.actorId, timestamp, state.board.seq, {
+        type: 'column.move',
+        columnId: op.columnId,
+        title: op.title ?? existing.title,
+        afterColumnId: op.afterColumnId,
+        position: computed.position,
+        ...(computed.rebalanced ? { rebalanced: computed.rebalanced } : {})
+      });
+    }
+
+    case 'column.delete': {
+      const existing = state.columnsById[op.columnId];
+      if (!existing) {
+        return state;
+      }
+      const cardIds = state.cardOrderByColumn[op.columnId] ?? [];
+      if (cardIds.length > 0) {
+        return state;
+      }
+      return applyResolvedOp(state, input.actorId, timestamp, state.board.seq, {
+        type: 'column.delete',
+        columnId: op.columnId,
+        title: op.title ?? existing.title
+      });
+    }
+
+    case 'card.create': {
+      const column = state.columnsById[op.columnId];
+      if (!column || state.cardsById[op.cardId]) {
+        return state;
+      }
+      const cardIds = state.cardOrderByColumn[op.columnId] ?? [];
+      const orderedCards = cardIds
+        .map((id) => state.cardsById[id])
+        .filter((card): card is CardState => card !== undefined);
+      const computed = computeInsertPosition(orderedCards, op.cardId, op.afterCardId);
+      return applyResolvedOp(state, input.actorId, timestamp, state.board.seq, {
+        type: 'card.create',
+        cardId: op.cardId,
+        columnId: op.columnId,
+        columnTitle: column.title,
+        title: op.title,
+        description: op.description ?? '',
+        position: computed.position,
+        descVersion: 0,
+        ...(computed.rebalanced ? { rebalanced: computed.rebalanced } : {})
+      });
+    }
+
+    case 'card.update': {
+      const existing = state.cardsById[op.cardId];
+      if (!existing) {
+        return state;
+      }
+      const nextDescVersion =
+        op.description !== undefined ? existing.descVersion + 1 : existing.descVersion;
+      return applyResolvedOp(state, input.actorId, timestamp, state.board.seq, {
+        type: 'card.update',
+        cardId: op.cardId,
+        columnId: existing.columnId,
+        titleSnapshot: op.titleSnapshot ?? op.title ?? existing.title,
+        ...(op.title !== undefined ? { title: op.title } : {}),
+        ...(op.description !== undefined ? { description: op.description } : {}),
+        descVersion: nextDescVersion
+      });
+    }
+
+    case 'card.move': {
+      const existing = state.cardsById[op.cardId];
+      const targetColumn = state.columnsById[op.toColumnId];
+      if (!existing || !targetColumn) {
+        return state;
+      }
+      const fromColumn = state.columnsById[existing.columnId];
+      const targetIds = state.cardOrderByColumn[op.toColumnId] ?? [];
+      const orderedTargetCards = targetIds
+        .map((id) => state.cardsById[id])
+        .filter((card): card is CardState => card !== undefined);
+      const computed = computeInsertPosition(orderedTargetCards, op.cardId, op.afterCardId);
+      return applyResolvedOp(state, input.actorId, timestamp, state.board.seq, {
+        type: 'card.move',
+        cardId: op.cardId,
+        title: op.title ?? existing.title,
+        fromColumnId: existing.columnId,
+        fromColumnTitle: fromColumn?.title ?? targetColumn.title,
+        toColumnId: op.toColumnId,
+        toColumnTitle: targetColumn.title,
+        afterCardId: op.afterCardId,
+        position: computed.position,
+        ...(computed.rebalanced ? { rebalanced: computed.rebalanced } : {})
+      });
+    }
+
+    case 'card.delete': {
+      const existing = state.cardsById[op.cardId];
+      if (!existing) {
+        return state;
+      }
+      const column = state.columnsById[existing.columnId];
+      return applyResolvedOp(state, input.actorId, timestamp, state.board.seq, {
+        type: 'card.delete',
+        cardId: op.cardId,
+        columnId: existing.columnId,
+        columnTitle: column?.title ?? existing.title,
+        title: op.title ?? existing.title
+      });
     }
   }
 }

@@ -1,4 +1,4 @@
-import type { AuthResponse } from '@tandem/shared';
+import type { AcceptInviteResponse, AuthResponse } from '@tandem/shared';
 import { useCallback, useEffect, useState } from 'react';
 import { Button } from './components/Button';
 import { useAppRoute } from './lib/router';
@@ -8,6 +8,33 @@ import { BoardShellPage } from './pages/BoardShellPage';
 import { BoardsListPage } from './pages/BoardsListPage';
 import { RegisterPage } from './pages/RegisterPage';
 import { SignInPage } from './pages/SignInPage';
+
+const pendingInviteAccepts = new Map<string, Promise<AcceptInviteResponse>>();
+
+function acceptBoardInviteOnce(token: string, inviteToken: string): Promise<AcceptInviteResponse> {
+  const key = `${token}:${inviteToken}`;
+  const existing = pendingInviteAccepts.get(key);
+  if (existing) {
+    return existing;
+  }
+  const promise = acceptBoardInvite(token, inviteToken)
+    .then((result) => {
+      setTimeout(() => {
+        if (pendingInviteAccepts.get(key) === promise) {
+          pendingInviteAccepts.delete(key);
+        }
+      }, 2000);
+      return result;
+    })
+    .catch((err) => {
+      if (pendingInviteAccepts.get(key) === promise) {
+        pendingInviteAccepts.delete(key);
+      }
+      throw err;
+    });
+  pendingInviteAccepts.set(key, promise);
+  return promise;
+}
 
 export function App() {
   const { route, pathname, navigate } = useAppRoute();
@@ -51,7 +78,7 @@ export function App() {
     }
     let active = true;
     setInviteError(null);
-    acceptBoardInvite(session.token, route.token)
+    acceptBoardInviteOnce(session.token, route.token)
       .then((accepted) => {
         if (active) {
           navigate(`/boards/${accepted.boardId}`, true);

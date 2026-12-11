@@ -1,5 +1,8 @@
-import type { AuthResponse, BoardState, InviteRole } from '@tandem/shared';
-import { useEffect, useRef, useState, type FormEvent } from 'react';
+import type { AuthResponse, BoardMemberState, InviteRole } from '@tandem/shared';
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
+import { ActivityRail } from '../components/board/ActivityRail';
+import { BoardCanvas } from '../components/board/BoardCanvas';
+import { CardDetailDrawer } from '../components/board/CardDetailDrawer';
 import { Button } from '../components/Button';
 import { ConnectionBanner } from '../components/ConnectionBanner';
 import { Drawer } from '../components/Drawer';
@@ -10,10 +13,19 @@ import {
   ApiRequestError,
   createBoardInvite,
   deleteBoard,
+  fetchBoardActivity,
   fetchBoardSnapshot,
   renameBoard
 } from '../net/apiClient';
 import { TandemWsClient, type ConnectionStatus } from '../net/wsClient';
+import {
+  BoardStore,
+  useBoardLoaded,
+  useBoardMembers,
+  useBoardNotice,
+  useBoardTitle,
+  useEphemeralMembers
+} from '../state/boardStore';
 
 export interface BoardShellPageProps {
   boardId: string;
@@ -30,39 +42,62 @@ export function BoardShellPage({
   onSignOut,
   onUnauthorized
 }: BoardShellPageProps) {
-  const [boardState, setBoardState] = useState<BoardState | null>(null);
+  const store = useMemo(() => new BoardStore(), [boardId]);
+  const boardLoaded = useBoardLoaded(store);
+  const boardTitle = useBoardTitle(store);
+  const members = useBoardMembers(store);
+  const ephemeralMembers = useEphemeralMembers(store);
+  const boardNotice = useBoardNotice(store);
+
   const [loading, setLoading] = useState(true);
-  const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [connectionStatus, setConnectionStatus] = useState<ConnectionStatus>('connecting');
-  const [onlineUserIds, setOnlineUserIds] = useState<Set<string>>(() => new Set([session.user.id]));
   const [activityOpen, setActivityOpen] = useState<boolean>(() => window.innerWidth >= 1024);
+  const [loadingOlderActivity, setLoadingOlderActivity] = useState(false);
+  const [selectedCardId, setSelectedCardId] = useState<string | null>(null);
   const [inviteDrawerOpen, setInviteDrawerOpen] = useState(false);
   const [inviteRole, setInviteRole] = useState<InviteRole>('editor');
   const [generatedInviteUrl, setGeneratedInviteUrl] = useState<string | null>(null);
   const [copiedInvite, setCopiedInvite] = useState(false);
   const [renameTitle, setRenameTitle] = useState('');
 
-  const lastSeqRef = useRef(0);
   const wsClientRef = useRef<TandemWsClient | null>(null);
+
+  useEffect(() => {
+    setRenameTitle(boardTitle);
+  }, [boardTitle]);
 
   useEffect(() => {
     let active = true;
     setLoading(true);
-    setErrorMessage(null);
+    setLoadError(null);
+    setSelectedCardId(null);
 
-    fetchBoardSnapshot(session.token, boardId)
-      .then((snapshot) => {
+    Promise.all([
+      fetchBoardSnapshot(session.token, boardId),
+      fetchBoardActivity(session.token, boardId, { limit: 50 })
+    ])
+      .then(([snapshot, activity]) => {
         if (!active) {
           return;
         }
-        lastSeqRef.current = snapshot.seq;
-        setBoardState(snapshot.state);
+        store.dispatch({
+          type: 'INIT_SNAPSHOT',
+          state: snapshot.state,
+          seq: snapshot.seq
+        });
+        store.dispatch({
+          type: 'SET_ACTIVITY_PAGE',
+          items: activity.items,
+          nextBeforeSeq: activity.nextBeforeSeq,
+          append: false
+        });
         setRenameTitle(snapshot.state.board.title);
 
         const client = new TandemWsClient({
           boardId,
           getToken: () => session.token,
-          getLastSeq: () => lastSeqRef.current,
+          getLastSeq: () => store.getSnapshot().lastSeq,
           onStatusChange: (status) => {
             if (active) {
               setConnectionStatus(status);
@@ -74,27 +109,12 @@ export function BoardShellPage({
             }
           },
           onMessage: (message) => {
-            if (!active) {
-              return;
-            }
-            if (message.type === 'replay') {
-              lastSeqRef.current = Math.max(lastSeqRef.current, message.seq);
-            } else if (message.type === 'snapshot') {
-              lastSeqRef.current = message.seq;
-              setBoardState(message.state);
-            } else if (message.type === 'op') {
-              lastSeqRef.current = Math.max(lastSeqRef.current, message.seq);
-            } else if (message.type === 'presence') {
-              const online = new Set<string>();
-              for (const member of message.members) {
-                if (member.online) {
-                  online.add(member.userId);
-                }
-              }
-              setOnlineUserIds(online);
+            if (active) {
+              store.handleServerMessage(message);
             }
           }
         });
+        store.attachSender((msg) => client.send(msg));
         wsClientRef.current = client;
         client.start();
       })
@@ -106,7 +126,7 @@ export function BoardShellPage({
           onUnauthorized();
           return;
         }
-        setErrorMessage(err instanceof Error ? err.message : 'Board not found.');
+        setLoadError(err instanceof Error ? err.message : 'Board not found.');
       })
       .finally(() => {
         if (active) {
@@ -116,14 +136,153 @@ export function BoardShellPage({
 
     return () => {
       active = false;
+      store.attachSender(null);
       wsClientRef.current?.stop();
       wsClientRef.current = null;
     };
-  }, [boardId, session.token, onBackToBoards, onUnauthorized]);
+  }, [boardId, session.token, store, onBackToBoards, onUnauthorized]);
 
-  const currentMember = boardState?.members.find((m) => m.userId === session.user.id);
+  const membersById = useMemo(() => {
+    const map: Record<string, BoardMemberState> = {};
+    for (const member of members) {
+      map[member.userId] = member;
+    }
+    return map;
+  }, [members]);
+
+  const onlineUserIds = useMemo(() => {
+    const next = new Set<string>();
+    const entries = Object.values(ephemeralMembers);
+    if (entries.length === 0) {
+      next.add(session.user.id);
+      return next;
+    }
+    for (const entry of entries) {
+      if (entry.online) {
+        next.add(entry.userId);
+      }
+    }
+    return next;
+  }, [ephemeralMembers, session.user.id]);
+
+  const currentMember = membersById[session.user.id];
   const isOwner = currentMember?.role === 'owner';
   const isViewer = currentMember?.role === 'viewer';
+  const canEdit = currentMember !== undefined && !isViewer;
+
+  const handleSelectCard = useCallback((cardId: string) => {
+    setSelectedCardId(cardId);
+  }, []);
+
+  const handleCreateColumn = useCallback(
+    (title: string) => {
+      store.submitOp(session.user.id, {
+        type: 'column.create',
+        columnId: crypto.randomUUID(),
+        title
+      });
+    },
+    [store, session.user.id]
+  );
+
+  const handleRenameColumn = useCallback(
+    (columnId: string, title: string) => {
+      store.submitOp(session.user.id, {
+        type: 'column.rename',
+        columnId,
+        title
+      });
+    },
+    [store, session.user.id]
+  );
+
+  const handleDeleteColumn = useCallback(
+    (columnId: string, title: string) => {
+      store.submitOp(session.user.id, {
+        type: 'column.delete',
+        columnId,
+        title
+      });
+    },
+    [store, session.user.id]
+  );
+
+  const handleCreateCard = useCallback(
+    (columnId: string, title: string) => {
+      store.submitOp(session.user.id, {
+        type: 'card.create',
+        cardId: crypto.randomUUID(),
+        columnId,
+        title,
+        description: ''
+      });
+    },
+    [store, session.user.id]
+  );
+
+  const handleUpdateCard = useCallback(
+    (input: {
+      cardId: string;
+      title?: string;
+      description?: string;
+      baseDescVersion?: number;
+      titleSnapshot: string;
+    }) => {
+      store.submitOp(session.user.id, {
+        type: 'card.update',
+        cardId: input.cardId,
+        titleSnapshot: input.titleSnapshot,
+        ...(input.title !== undefined ? { title: input.title } : {}),
+        ...(input.description !== undefined
+          ? { description: input.description, baseDescVersion: input.baseDescVersion ?? 0 }
+          : {})
+      });
+    },
+    [store, session.user.id]
+  );
+
+  const handleDeleteCard = useCallback(
+    (cardId: string, title: string) => {
+      store.submitOp(session.user.id, {
+        type: 'card.delete',
+        cardId,
+        title
+      });
+    },
+    [store, session.user.id]
+  );
+
+  const handleLoadOlderActivity = useCallback(async () => {
+    const beforeSeq = store.getSnapshot().activityNextBeforeSeq;
+    if (beforeSeq === null || loadingOlderActivity) {
+      return;
+    }
+    setLoadingOlderActivity(true);
+    try {
+      const page = await fetchBoardActivity(session.token, boardId, { beforeSeq, limit: 50 });
+      store.dispatch({
+        type: 'SET_ACTIVITY_PAGE',
+        items: page.items,
+        nextBeforeSeq: page.nextBeforeSeq,
+        append: true
+      });
+    } catch (err) {
+      if (err instanceof ApiRequestError && err.status === 401) {
+        onUnauthorized();
+        return;
+      }
+      store.dispatch({
+        type: 'SHOW_NOTICE',
+        notice: {
+          id: `activity-${Date.now()}`,
+          kind: 'error',
+          message: err instanceof Error ? err.message : 'Could not load older activity.'
+        }
+      });
+    } finally {
+      setLoadingOlderActivity(false);
+    }
+  }, [boardId, loadingOlderActivity, onUnauthorized, session.token, store]);
 
   async function handleCreateInvite(event: FormEvent) {
     event.preventDefault();
@@ -132,7 +291,14 @@ export function BoardShellPage({
       setGeneratedInviteUrl(`${window.location.origin}/invite/${created.token}`);
       setCopiedInvite(false);
     } catch (err) {
-      setErrorMessage(err instanceof Error ? err.message : 'Could not create invite.');
+      store.dispatch({
+        type: 'SHOW_NOTICE',
+        notice: {
+          id: `invite-${Date.now()}`,
+          kind: 'error',
+          message: err instanceof Error ? err.message : 'Could not create invite.'
+        }
+      });
     }
   }
 
@@ -144,7 +310,7 @@ export function BoardShellPage({
     setCopiedInvite(true);
   }
 
-  async function handleRename(event: FormEvent, closePopover: () => void) {
+  async function handleRenameBoard(event: FormEvent, closePopover: () => void) {
     event.preventDefault();
     const trimmed = renameTitle.trim();
     if (!trimmed) {
@@ -152,17 +318,17 @@ export function BoardShellPage({
     }
     try {
       const updated = await renameBoard(session.token, boardId, trimmed);
-      setBoardState((prev) =>
-        prev
-          ? {
-              ...prev,
-              board: { ...prev.board, title: updated.title }
-            }
-          : prev
-      );
+      store.dispatch({ type: 'RENAME_BOARD', title: updated.title });
       closePopover();
     } catch (err) {
-      setErrorMessage(err instanceof Error ? err.message : 'Could not rename board.');
+      store.dispatch({
+        type: 'SHOW_NOTICE',
+        notice: {
+          id: `rename-${Date.now()}`,
+          kind: 'error',
+          message: err instanceof Error ? err.message : 'Could not rename board.'
+        }
+      });
     }
   }
 
@@ -171,7 +337,14 @@ export function BoardShellPage({
       await deleteBoard(session.token, boardId);
       onBackToBoards();
     } catch (err) {
-      setErrorMessage(err instanceof Error ? err.message : 'Could not delete board.');
+      store.dispatch({
+        type: 'SHOW_NOTICE',
+        notice: {
+          id: `delete-board-${Date.now()}`,
+          kind: 'error',
+          message: err instanceof Error ? err.message : 'Could not delete board.'
+        }
+      });
     }
   }
 
@@ -180,7 +353,11 @@ export function BoardShellPage({
       <div className="tandem-board-shell">
         <header className="tandem-topbar">
           <div className="tandem-topbar__left">
-            <button type="button" className="tandem-link-btn tandem-topbar__brand" onClick={onBackToBoards}>
+            <button
+              type="button"
+              className="tandem-link-btn tandem-topbar__brand"
+              onClick={onBackToBoards}
+            >
               Tandem
             </button>
           </div>
@@ -192,19 +369,23 @@ export function BoardShellPage({
     );
   }
 
-  if (!boardState) {
+  if (!boardLoaded) {
     return (
       <div className="tandem-board-shell">
         <header className="tandem-topbar">
           <div className="tandem-topbar__left">
-            <button type="button" className="tandem-link-btn tandem-topbar__brand" onClick={onBackToBoards}>
+            <button
+              type="button"
+              className="tandem-link-btn tandem-topbar__brand"
+              onClick={onBackToBoards}
+            >
               Tandem
             </button>
           </div>
         </header>
         <main className="tandem-board-canvas">
           <div className="tandem-alert" role="alert">
-            {errorMessage ?? 'Board not found.'}
+            {loadError ?? 'Board not found.'}
           </div>
           <Button variant="secondary" onClick={onBackToBoards}>
             Back to boards
@@ -226,12 +407,12 @@ export function BoardShellPage({
             Tandem
           </button>
           <span className="tandem-topbar__divider" aria-hidden="true" />
-          <h1 className="tandem-topbar__board-title">{boardState.board.title}</h1>
+          <h1 className="tandem-topbar__board-title">{boardTitle}</h1>
         </div>
 
         <div className="tandem-topbar__right">
           <div className="tandem-marker-cluster" aria-label="Board members">
-            {boardState.members.map((member) => (
+            {members.map((member) => (
               <MemberMarker
                 key={member.userId}
                 markerIndex={member.markerIndex}
@@ -291,7 +472,7 @@ export function BoardShellPage({
                 {isOwner ? (
                   <form
                     className="tandem-popover-section"
-                    onSubmit={(event) => handleRename(event, close)}
+                    onSubmit={(event) => handleRenameBoard(event, close)}
                   >
                     <Input
                       label="Board title"
@@ -336,9 +517,16 @@ export function BoardShellPage({
 
       <div className="tandem-board-workspace">
         <main className="tandem-board-canvas">
-          {errorMessage ? (
-            <div className="tandem-alert" role="alert">
-              {errorMessage}
+          {boardNotice ? (
+            <div className="tandem-board-notice" role="alert">
+              <span>{boardNotice.message}</span>
+              <Button
+                variant="ghost"
+                size="sm"
+                onClick={() => store.dispatch({ type: 'DISMISS_NOTICE' })}
+              >
+                Dismiss
+              </Button>
             </div>
           ) : null}
 
@@ -348,29 +536,41 @@ export function BoardShellPage({
             </div>
           ) : null}
 
-          {boardState.columnOrder.length === 0 ? (
-            <section className="tandem-empty-board">
-              <p className="tandem-empty-board__copy">
-                This board has no columns yet. Add one to start.
-              </p>
-            </section>
-          ) : null}
+          <BoardCanvas
+            store={store}
+            canEdit={canEdit}
+            membersById={membersById}
+            onlineUserIds={onlineUserIds}
+            onSelectCard={handleSelectCard}
+            onCreateColumn={handleCreateColumn}
+            onRenameColumn={handleRenameColumn}
+            onDeleteColumn={handleDeleteColumn}
+            onCreateCard={handleCreateCard}
+          />
         </main>
 
         {activityOpen ? (
-          <aside className="tandem-activity-rail" aria-label="Activity">
-            <div className="tandem-activity-rail__header">
-              <h2 className="tandem-activity-rail__title">Activity</h2>
-              <Button variant="ghost" size="sm" onClick={() => setActivityOpen(false)}>
-                Close
-              </Button>
-            </div>
-            <div className="tandem-activity-rail__body">
-              <p>No activity recorded yet.</p>
-            </div>
-          </aside>
+          <ActivityRail
+            store={store}
+            membersById={membersById}
+            onlineUserIds={onlineUserIds}
+            loadingMore={loadingOlderActivity}
+            onClose={() => setActivityOpen(false)}
+            onLoadOlder={handleLoadOlderActivity}
+          />
         ) : null}
       </div>
+
+      <CardDetailDrawer
+        store={store}
+        cardId={selectedCardId}
+        canEdit={canEdit}
+        membersById={membersById}
+        onlineUserIds={onlineUserIds}
+        onClose={() => setSelectedCardId(null)}
+        onUpdateCard={handleUpdateCard}
+        onDeleteCard={handleDeleteCard}
+      />
 
       <Drawer
         open={inviteDrawerOpen}
@@ -406,9 +606,11 @@ export function BoardShellPage({
         ) : null}
 
         <div className="tandem-popover-section">
-          <h3 className="tandem-field__label">Members ({boardState.members.length}/6)</h3>
+          <h3 className="tandem-field__label tandem-tabular-num">
+            Members ({members.length}/6)
+          </h3>
           <ul className="tandem-member-list">
-            {boardState.members.map((member) => (
+            {members.map((member) => (
               <li key={member.userId} className="tandem-member-list__item">
                 <MemberMarker
                   markerIndex={member.markerIndex}

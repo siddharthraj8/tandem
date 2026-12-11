@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { applyCommittedOp, replayCommittedOps } from '../src/applyOp.js';
+import { applyCommittedOp, applyOptimisticOp, replayCommittedOps } from '../src/applyOp.js';
 import type { BoardState, CommittedOpEnvelope } from '../src/messages.js';
 
 const BOARD_ID = '11111111-1111-4111-8111-111111111111';
@@ -267,5 +267,57 @@ describe('applyCommittedOp and replayCommittedOps', () => {
     expect(state.cardOrderByColumn[COL_1]).toEqual([CARD_2, CARD_1]);
     expect(state.cardsById[CARD_1]?.position).toBe('a1');
     expect(state.cardsById[CARD_2]?.position).toBe('a0');
+  });
+
+  it('applies optimistic ops cleanly and leaves untouched columns referentially identical', () => {
+    const base = replayCommittedOps(makeEmptyState(), [
+      {
+        seq: 1,
+        opId: 'cccccccc-cccc-4ccc-8ccc-ccccccccccc1',
+        actorId: OWNER_ID,
+        createdAt: T1,
+        op: { type: 'column.create', columnId: COL_1, title: 'To do', position: 'a0' }
+      },
+      {
+        seq: 2,
+        opId: 'cccccccc-cccc-4ccc-8ccc-ccccccccccc2',
+        actorId: OWNER_ID,
+        createdAt: T1,
+        op: { type: 'column.create', columnId: COL_2, title: 'Review', position: 'a1' }
+      }
+    ]);
+
+    const withCard = applyOptimisticOp(base, {
+      actorId: EDITOR_ID,
+      createdAt: T2,
+      op: {
+        type: 'card.create',
+        cardId: CARD_1,
+        columnId: COL_1,
+        title: 'Optimistic card',
+        description: ''
+      }
+    });
+
+    expect(withCard.board.seq).toBe(2);
+    expect(withCard.cardOrderByColumn[COL_1]).toEqual([CARD_1]);
+    expect(withCard.cardsById[CARD_1]?.descVersion).toBe(0);
+    expect(withCard.cardOrderByColumn[COL_2]).toBe(base.cardOrderByColumn[COL_2]);
+    expect(withCard.columnsById[COL_2]).toBe(base.columnsById[COL_2]);
+
+    const renamed = applyOptimisticOp(withCard, {
+      actorId: EDITOR_ID,
+      createdAt: T2,
+      op: {
+        type: 'card.update',
+        cardId: CARD_1,
+        title: 'Renamed optimistic card',
+        description: 'With notes',
+        baseDescVersion: 0
+      }
+    });
+    expect(renamed.cardsById[CARD_1]?.title).toBe('Renamed optimistic card');
+    expect(renamed.cardsById[CARD_1]?.descVersion).toBe(1);
+    expect(renamed.cardOrderByColumn[COL_1]).toBe(withCard.cardOrderByColumn[COL_1]);
   });
 });

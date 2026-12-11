@@ -1,5 +1,6 @@
 import {
   acceptInviteResponseSchema,
+  activityResponseSchema,
   apiErrorBodySchema,
   authResponseSchema,
   boardListItemSchema,
@@ -7,6 +8,7 @@ import {
   createInviteResponseSchema,
   wsTicketResponseSchema,
   type AcceptInviteResponse,
+  type ActivityResponse,
   type AuthResponse,
   type BoardListItem,
   type BoardSnapshotResponse,
@@ -166,6 +168,26 @@ export function fetchBoardSnapshot(
   return requestJson(`/boards/${boardId}`, {
     token,
     schema: boardSnapshotResponseSchema
+  });
+}
+
+export function fetchBoardActivity(
+  token: string,
+  boardId: string,
+  options: { beforeSeq?: number; limit?: number } = {}
+): Promise<ActivityResponse> {
+  const params = new URLSearchParams();
+  if (options.limit !== undefined) {
+    params.set('limit', String(options.limit));
+  }
+  if (options.beforeSeq !== undefined) {
+    params.set('beforeSeq', String(options.beforeSeq));
+  }
+  const suffix = params.toString();
+  const path = suffix ? `/boards/${boardId}/activity?${suffix}` : `/boards/${boardId}/activity`;
+  return requestJson(path, {
+    token,
+    schema: activityResponseSchema
   });
 }
 

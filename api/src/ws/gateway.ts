@@ -48,6 +48,10 @@ export interface CreateWsGatewayOptions {
 export interface WsGateway {
   rooms: RoomManager;
   presence: PresenceManager;
+  notifyMemberJoined(
+    boardId: string,
+    member: { userId: string; role: BoardRole; displayName: string; markerIndex: number }
+  ): void;
   notifyMemberRoleChanged(boardId: string, userId: string, role: BoardRole): void;
   notifyMemberRemoved(boardId: string, userId: string): void;
   close(): Promise<void>;
@@ -517,6 +521,19 @@ export function createWsGateway(options: CreateWsGatewayOptions): WsGateway {
   return {
     rooms,
     presence,
+
+    notifyMemberJoined(
+      boardId: string,
+      member: { userId: string; role: BoardRole; displayName: string; markerIndex: number }
+    ): void {
+      rooms.broadcastMessage(boardId, {
+        type: 'member',
+        userId: member.userId,
+        role: member.role,
+        displayName: member.displayName,
+        markerIndex: member.markerIndex
+      });
+    },
 
     notifyMemberRoleChanged(boardId: string, userId: string, role: BoardRole): void {
       rooms.notifyMemberRoleChanged(boardId, userId, role);

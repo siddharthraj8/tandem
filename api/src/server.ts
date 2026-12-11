@@ -21,6 +21,9 @@ const app = createApp({
   jwtSecret: env.JWT_SECRET,
   jwtExpiresIn: env.JWT_EXPIRES_IN,
   wsTicketStore,
+  onMemberJoined: (boardId, member) => {
+    gatewayRef.current?.notifyMemberJoined(boardId, member);
+  },
   onMemberRoleChanged: (boardId: string, userId: string, role: BoardRole) => {
     gatewayRef.current?.notifyMemberRoleChanged(boardId, userId, role);
   },

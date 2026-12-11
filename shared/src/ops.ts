@@ -18,6 +18,13 @@ export const cardTitleSchema = z.string().trim().min(1).max(MAX_CARD_TITLE_LENGT
 export const cardDescriptionSchema = z.string().max(MAX_CARD_DESCRIPTION_LENGTH);
 export const positionKeySchema = z.string().min(1).max(512);
 
+export const rebalancedPositionSchema = z
+  .object({
+    id: uuidSchema,
+    position: positionKeySchema
+  })
+  .strict();
+
 export const columnCreateClientOpSchema = z
   .object({
     type: z.literal('column.create'),
@@ -126,7 +133,8 @@ export const columnCreateCommittedOpSchema = z
     type: z.literal('column.create'),
     columnId: uuidSchema,
     title: columnTitleSchema,
-    position: positionKeySchema
+    position: positionKeySchema,
+    rebalanced: z.array(rebalancedPositionSchema).optional()
   })
   .strict();
 
@@ -145,7 +153,8 @@ export const columnMoveCommittedOpSchema = z
     columnId: uuidSchema,
     title: columnTitleSchema,
     afterColumnId: uuidSchema.nullable(),
-    position: positionKeySchema
+    position: positionKeySchema,
+    rebalanced: z.array(rebalancedPositionSchema).optional()
   })
   .strict();
 
@@ -166,7 +175,8 @@ export const cardCreateCommittedOpSchema = z
     title: cardTitleSchema,
     description: cardDescriptionSchema,
     position: positionKeySchema,
-    descVersion: z.number().int().min(0)
+    descVersion: z.number().int().min(0),
+    rebalanced: z.array(rebalancedPositionSchema).optional()
   })
   .strict();
 
@@ -192,7 +202,8 @@ export const cardMoveCommittedOpSchema = z
     toColumnId: uuidSchema,
     toColumnTitle: columnTitleSchema,
     afterCardId: uuidSchema.nullable(),
-    position: positionKeySchema
+    position: positionKeySchema,
+    rebalanced: z.array(rebalancedPositionSchema).optional()
   })
   .strict();
 

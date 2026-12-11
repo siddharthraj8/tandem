@@ -26,3 +26,4 @@ export * from './messages.js';
 export * from './auth.js';
 export * from './boards.js';
 export * from './ordering.js';
+export * from './applyOp.js';

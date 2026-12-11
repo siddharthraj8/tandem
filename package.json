@@ -15,7 +15,8 @@
     "migrate": "npm run migrate --workspace=api",
     "lint": "eslint .",
     "typecheck": "npm run typecheck --workspace=shared && npm run typecheck --workspace=api && npm run typecheck --workspace=web",
-    "test": "vitest run"
+    "test": "vitest run",
+    "test:convergence": "npm run test:convergence --workspace=api"
   },
   "devDependencies": {
     "@eslint/js": "^9.22.0",

@@ -8,7 +8,8 @@
     "build": "tsc -p tsconfig.json",
     "start": "node --env-file-if-exists=../.env dist/server.js",
     "migrate": "tsx --env-file-if-exists=../.env src/db/migrate.ts",
-    "typecheck": "tsc -p tsconfig.typecheck.json --noEmit"
+    "typecheck": "tsc -p tsconfig.typecheck.json --noEmit",
+    "test:convergence": "tsx --env-file-if-exists=../.env tests/scripts/runConvergence.ts"
   },
   "dependencies": {
     "@tandem/shared": "*",

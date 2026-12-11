@@ -6,7 +6,13 @@ import {
   MAX_MARKER_INDEX,
   MIN_MARKER_INDEX
 } from './limits.js';
-import { boardRoleSchema, inviteRoleSchema, uuidSchema } from './ops.js';
+import {
+  boardRoleSchema,
+  committedOpSchema,
+  inviteRoleSchema,
+  uuidSchema
+} from './ops.js';
+import { boardStateSchema, seqSchema } from './messages.js';
 
 export const boardTitleSchema = z.string().trim().min(1).max(MAX_BOARD_TITLE_LENGTH);
 
@@ -105,3 +111,50 @@ export const acceptInviteResponseSchema = z
   .strict();
 
 export type AcceptInviteResponse = z.infer<typeof acceptInviteResponseSchema>;
+
+export const boardSnapshotResponseSchema = z
+  .object({
+    state: boardStateSchema,
+    seq: seqSchema
+  })
+  .strict();
+
+export type BoardSnapshotResponse = z.infer<typeof boardSnapshotResponseSchema>;
+
+export const activityQuerySchema = z
+  .object({
+    beforeSeq: z.coerce.number().int().positive().optional(),
+    limit: z.coerce.number().int().min(1).max(100).default(50)
+  })
+  .strict();
+
+export type ActivityQuery = z.infer<typeof activityQuerySchema>;
+
+export const activityItemSchema = z
+  .object({
+    seq: seqSchema,
+    opId: uuidSchema,
+    actorId: uuidSchema,
+    actorDisplayName: z.string().trim().min(1).max(MAX_DISPLAY_NAME_LENGTH),
+    actorMarkerIndex: z
+      .number()
+      .int()
+      .min(MIN_MARKER_INDEX)
+      .max(MAX_MARKER_INDEX)
+      .nullable(),
+    type: z.string().min(1),
+    op: committedOpSchema,
+    createdAt: z.string().datetime()
+  })
+  .strict();
+
+export type ActivityItem = z.infer<typeof activityItemSchema>;
+
+export const activityResponseSchema = z
+  .object({
+    items: z.array(activityItemSchema),
+    nextBeforeSeq: seqSchema.nullable()
+  })
+  .strict();
+
+export type ActivityResponse = z.infer<typeof activityResponseSchema>;

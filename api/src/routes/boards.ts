@@ -1,4 +1,5 @@
 import {
+  activityQuerySchema,
   createBoardInputSchema,
   createInviteInputSchema,
   renameBoardInputSchema,
@@ -9,8 +10,10 @@ import { Router, type Request, type RequestHandler, type Response } from 'expres
 import type { DbClient } from '../db/client.js';
 import { serviceUnavailable } from '../lib/errors.js';
 import { getAuthUser } from '../middleware/requireAuth.js';
+import { createActivityService } from '../services/boards/activityService.js';
 import { createBoardService } from '../services/boards/boardService.js';
 import { createMemberService } from '../services/boards/memberService.js';
+import { createStateService } from '../services/boards/stateService.js';
 import { createInviteService } from '../services/invites/inviteService.js';
 
 export interface CreateBoardsRouterOptions {
@@ -41,6 +44,25 @@ export function createBoardsRouter(options: CreateBoardsRouterOptions): Router {
     const input = createBoardInputSchema.parse(req.body);
     const board = await createBoardService(getSql()).createBoard(user.id, input);
     res.status(201).json({ board });
+  });
+
+  router.get('/:id', async (req: Request, res: Response) => {
+    const user = getAuthUser(req);
+    const boardId = uuidSchema.parse(req.params.id);
+    const snapshot = await createStateService(getSql()).getBoardState(boardId, user.id);
+    res.status(200).json(snapshot);
+  });
+
+  router.get('/:id/activity', async (req: Request, res: Response) => {
+    const user = getAuthUser(req);
+    const boardId = uuidSchema.parse(req.params.id);
+    const query = activityQuerySchema.parse(req.query);
+    const activity = await createActivityService(getSql()).getBoardActivity(
+      boardId,
+      user.id,
+      query
+    );
+    res.status(200).json(activity);
   });
 
   router.patch('/:id', async (req: Request, res: Response) => {

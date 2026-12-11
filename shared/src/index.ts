@@ -25,3 +25,4 @@ export * from './ops.js';
 export * from './messages.js';
 export * from './auth.js';
 export * from './boards.js';
+export * from './ordering.js';

@@ -1,0 +1,28 @@
+{
+  "name": "tandem",
+  "private": true,
+  "type": "module",
+  "workspaces": [
+    "shared",
+    "api",
+    "web"
+  ],
+  "scripts": {
+    "build": "npm run build --workspace=shared && npm run build --workspace=api && npm run build --workspace=web",
+    "build:shared": "npm run build --workspace=shared",
+    "dev:api": "npm run dev --workspace=api",
+    "dev:web": "npm run dev --workspace=web",
+    "migrate": "npm run migrate --workspace=api",
+    "lint": "eslint .",
+    "typecheck": "npm run typecheck --workspace=shared && npm run typecheck --workspace=api && npm run typecheck --workspace=web",
+    "test": "vitest run"
+  },
+  "devDependencies": {
+    "@eslint/js": "^9.22.0",
+    "eslint": "^9.22.0",
+    "globals": "^16.0.0",
+    "typescript": "^5.8.2",
+    "typescript-eslint": "^8.26.1",
+    "vitest": "^3.2.4"
+  }
+}

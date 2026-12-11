@@ -35,7 +35,8 @@ function isSensitiveKey(key: string): boolean {
 function sanitizeString(value: string): string {
   return value
     .replace(/Bearer\s+[A-Za-z0-9\-._~+/]+=*/gi, 'Bearer [REDACTED]')
-    .replace(/postgres(?:ql)?:\/\/[^@\s]+@/gi, 'postgres://[REDACTED]@');
+    .replace(/postgres(?:ql)?:\/\/[^@\s]+@/gi, 'postgres://[REDACTED]@')
+    .replace(/\/invites\/[^/\s]+\/accept/gi, '/invites/[REDACTED]/accept');
 }
 
 function sanitizeValue(value: unknown, seen = new WeakSet<object>()): unknown {

@@ -55,10 +55,11 @@ export function createErrorHandler(logger: Logger) {
       return;
     }
 
+    const pathWithoutQuery = req.originalUrl.split('?')[0] ?? req.path;
     logger.error('unhandled_error', {
       requestId,
       method: req.method,
-      path: req.path,
+      path: pathWithoutQuery,
       error: err
     });
 

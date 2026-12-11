@@ -14,6 +14,7 @@ describe('createLogger', () => {
       password: 'plain-password',
       password_hash: 'hash',
       inviteToken: 'secret-invite',
+      path: '/invites/raw-secret-token-123/accept',
       nested: {
         ticket: 'ws-ticket',
         authorization: 'Bearer abc.def.ghi',
@@ -27,6 +28,7 @@ describe('createLogger', () => {
     expect(parsed.password).toBe('[REDACTED]');
     expect(parsed.password_hash).toBe('[REDACTED]');
     expect(parsed.inviteToken).toBe('[REDACTED]');
+    expect(parsed.path).toBe('/invites/[REDACTED]/accept');
     expect(parsed.nested).toEqual({
       ticket: '[REDACTED]',
       authorization: '[REDACTED]',

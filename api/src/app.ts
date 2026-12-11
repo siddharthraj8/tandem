@@ -6,7 +6,9 @@ import { requestIdMiddleware } from './middleware/requestId.js';
 import { createRequestLoggerMiddleware } from './middleware/requestLogger.js';
 import { createRequireAuthMiddleware } from './middleware/requireAuth.js';
 import { createAuthRouter } from './routes/auth.js';
+import { createBoardsRouter } from './routes/boards.js';
 import { createHealthRouter, type DatabaseHealthCheck } from './routes/health.js';
+import { createInvitesRouter } from './routes/invites.js';
 import { createJwtService } from './services/auth/jwt.js';
 import { createWsTicketStore, type WsTicketStore } from './services/auth/wsTickets.js';
 
@@ -18,6 +20,7 @@ export interface CreateAppOptions {
   jwtSecret: string;
   jwtExpiresIn?: string;
   wsTicketStore?: WsTicketStore;
+  inviteNow?: () => number;
   registerTestRoutes?: (app: Express) => void;
 }
 
@@ -61,6 +64,22 @@ export function createApp(options: CreateAppOptions): Express {
       jwtService,
       wsTicketStore,
       requireAuth
+    })
+  );
+  app.use(
+    '/boards',
+    createBoardsRouter({
+      sql: options.sql,
+      requireAuth,
+      inviteNow: options.inviteNow
+    })
+  );
+  app.use(
+    '/invites',
+    createInvitesRouter({
+      sql: options.sql,
+      requireAuth,
+      inviteNow: options.inviteNow
     })
   );
 

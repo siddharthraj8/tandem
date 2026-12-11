@@ -7,10 +7,11 @@ export function createRequestLoggerMiddleware(logger: Logger) {
 
     res.on('finish', () => {
       const elapsedMs = Number(process.hrtime.bigint() - startedAt) / 1_000_000;
+      const pathWithoutQuery = req.originalUrl.split('?')[0] ?? req.path;
       logger.info('http_request', {
         requestId: req.requestId,
         method: req.method,
-        path: req.path,
+        path: pathWithoutQuery,
         statusCode: res.statusCode,
         durationMs: Math.round(elapsedMs * 100) / 100
       });

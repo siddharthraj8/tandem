@@ -1,5 +1,8 @@
 import type { ActivityItem, BoardState, ClientMessage, CommittedOpEnvelope } from '@tandem/shared';
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
+import { BoardAnnouncer } from '../src/components/board/BoardAnnouncer';
 import { formatActivityText } from '../src/lib/activityFormat';
 import { boardReducer, INITIAL_BOARD_STORE_STATE } from '../src/state/boardReducer';
 import { BoardStore } from '../src/state/boardStore';
@@ -202,6 +205,31 @@ describe('boardReducer and BoardStore', () => {
     expect(store.getSnapshot().lastNotice?.message).toBe(
       "Couldn't move 'Draft pricing page'. Maya deleted it."
     );
+    expect(store.getSnapshot().lastAnnouncement).toBe(
+      "Couldn't move 'Draft pricing page'. Maya deleted it."
+    );
+  });
+
+  it('sets polite move announcement text on card.move enqueue', () => {
+    const store = new BoardStore();
+    store.attachSender(() => true);
+    store.dispatch({ type: 'INIT_SNAPSHOT', state: makeSeedBoardState(), seq: 2 });
+
+    store.submitOp(SID_ID, {
+      type: 'card.move',
+      cardId: CARD_1,
+      toColumnId: COL_2,
+      afterCardId: null,
+      title: 'Draft pricing page'
+    });
+
+    expect(store.getSnapshot().lastAnnouncement).toBe(
+      'Moved Draft pricing page to In progress, position 1 of 1.'
+    );
+    const html = renderToStaticMarkup(createElement(BoardAnnouncer, { store }));
+    expect(html).toContain('role="status"');
+    expect(html).toContain('aria-live="polite"');
+    expect(html).toContain('Moved Draft pricing page to In progress, position 1 of 1.');
   });
 
   it('handles stale description conflicts and preserves untouched column object references', () => {

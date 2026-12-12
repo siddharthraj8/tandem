@@ -1,5 +1,12 @@
+import { useDroppable } from '@dnd-kit/core';
+import { SortableContext, useSortable, verticalListSortingStrategy } from '@dnd-kit/sortable';
 import type { BoardMemberState } from '@tandem/shared';
-import { memo, useState, type FormEvent } from 'react';
+import { Fragment, memo, useState, type FormEvent } from 'react';
+import {
+  computeDropSlotIndex,
+  makeColumnDropId,
+  makeColumnSortId
+} from '../../lib/dragIntent';
 import { useColumn, useColumnCardIds, type BoardStore } from '../../state/boardStore';
 import { Button } from '../Button';
 import { Input } from '../Input';
@@ -12,7 +19,12 @@ export interface ColumnViewProps {
   canEdit: boolean;
   membersById: Readonly<Record<string, BoardMemberState>>;
   onlineUserIds: ReadonlySet<string>;
+  dropSlotAfterCardId: string | null | undefined;
+  draggedCardId: string | null;
+  disableCardDrag: boolean;
+  disableColumnSort: boolean;
   onSelectCard: (cardId: string) => void;
+  onMoveCard: (cardId: string, toColumnId: string, afterCardId: string | null) => void;
   onRenameColumn: (columnId: string, title: string) => void;
   onDeleteColumn: (columnId: string, title: string) => void;
   onCreateCard: (columnId: string, title: string) => void;
@@ -24,7 +36,12 @@ export const ColumnView = memo(function ColumnView({
   canEdit,
   membersById,
   onlineUserIds,
+  dropSlotAfterCardId,
+  draggedCardId,
+  disableCardDrag,
+  disableColumnSort,
   onSelectCard,
+  onMoveCard,
   onRenameColumn,
   onDeleteColumn,
   onCreateCard
@@ -36,6 +53,29 @@ export const ColumnView = memo(function ColumnView({
   const [titleDraft, setTitleDraft] = useState('');
   const [addingCard, setAddingCard] = useState(false);
   const [newCardTitle, setNewCardTitle] = useState('');
+
+  const {
+    attributes: sortAttrs,
+    listeners: sortListeners,
+    setNodeRef: setColumnSortRef,
+    isDragging: isColumnDragging
+  } = useSortable({
+    id: makeColumnSortId(columnId),
+    data: {
+      kind: 'column-sort',
+      columnId
+    },
+    disabled: disableColumnSort
+  });
+
+  const { setNodeRef: setDropTailRef } = useDroppable({
+    id: makeColumnDropId(columnId),
+    data: {
+      kind: 'column',
+      columnId
+    },
+    disabled: !canEdit || disableCardDrag
+  });
 
   if (!column) {
     return null;
@@ -70,8 +110,19 @@ export const ColumnView = memo(function ColumnView({
     setAddingCard(false);
   }
 
+  const showDropSlot = dropSlotAfterCardId !== undefined;
+  const visibleCards = draggedCardId ? cardIds.filter((id) => id !== draggedCardId) : cardIds;
+  const slotIndex = showDropSlot
+    ? computeDropSlotIndex(cardIds, draggedCardId, dropSlotAfterCardId)
+    : -1;
+
   return (
-    <section className="tandem-column" data-column-id={column.id} aria-label={column.title}>
+    <section
+      ref={setColumnSortRef}
+      className={isColumnDragging ? 'tandem-column tandem-column--dragging' : 'tandem-column'}
+      data-column-id={column.id}
+      aria-label={column.title}
+    >
       <header className="tandem-column__header">
         {renaming ? (
           <form className="tandem-column__rename-form" onSubmit={handleRenameSubmit}>
@@ -105,47 +156,96 @@ export const ColumnView = memo(function ColumnView({
               <span className="tandem-column__count tandem-tabular-num">{cardIds.length}</span>
             </div>
             {canEdit ? (
-              <Popover triggerLabel="Options" triggerVariant="ghost" triggerSize="sm" align="end">
-                {(close) => (
-                  <div className="tandem-popover-menu">
-                    <Button variant="ghost" size="sm" onClick={() => startRenaming(close)}>
-                      Rename column
-                    </Button>
-                    <Button
-                      variant="danger"
-                      size="sm"
-                      onClick={() => {
-                        close();
-                        onDeleteColumn(column.id, column.title);
-                      }}
-                    >
-                      Delete column
-                    </Button>
-                  </div>
-                )}
-              </Popover>
+              <div className="tandem-column__header-actions">
+                <button
+                  type="button"
+                  className="tandem-column__handle"
+                  aria-label={`Reorder column ${column.title}`}
+                  {...sortAttrs}
+                  {...sortListeners}
+                >
+                  <svg width="10" height="14" viewBox="0 0 10 14" aria-hidden="true">
+                    <circle cx="2.5" cy="2.5" r="1.25" fill="currentColor" />
+                    <circle cx="7.5" cy="2.5" r="1.25" fill="currentColor" />
+                    <circle cx="2.5" cy="7" r="1.25" fill="currentColor" />
+                    <circle cx="7.5" cy="7" r="1.25" fill="currentColor" />
+                    <circle cx="2.5" cy="11.5" r="1.25" fill="currentColor" />
+                    <circle cx="7.5" cy="11.5" r="1.25" fill="currentColor" />
+                  </svg>
+                </button>
+                <Popover triggerLabel="Options" triggerVariant="ghost" triggerSize="sm" align="end">
+                  {(close) => (
+                    <div className="tandem-popover-menu">
+                      <Button variant="ghost" size="sm" onClick={() => startRenaming(close)}>
+                        Rename column
+                      </Button>
+                      <Button
+                        variant="danger"
+                        size="sm"
+                        onClick={() => {
+                          close();
+                          onDeleteColumn(column.id, column.title);
+                        }}
+                      >
+                        Delete column
+                      </Button>
+                    </div>
+                  )}
+                </Popover>
+              </div>
             ) : null}
           </>
         )}
       </header>
 
       <div className="tandem-column__body">
-        {cardIds.length === 0 ? (
-          <p className="tandem-column__empty">Nothing here. Drag a card in or add one.</p>
-        ) : (
-          <div className="tandem-column__cards">
-            {cardIds.map((cardId) => (
-              <CardItem
-                key={cardId}
-                store={store}
-                cardId={cardId}
-                membersById={membersById}
-                onlineUserIds={onlineUserIds}
-                onSelectCard={onSelectCard}
-              />
-            ))}
-          </div>
-        )}
+        <SortableContext id={column.id} items={[...cardIds]} strategy={verticalListSortingStrategy}>
+          {cardIds.length === 0 ? (
+            <p className="tandem-column__empty">Nothing here. Drag a card in or add one.</p>
+          ) : (
+            <div className="tandem-column__cards">
+              {showDropSlot && slotIndex === 0 ? (
+                <div className="tandem-drop-slot" data-drop-slot="true" aria-hidden="true" />
+              ) : null}
+              {cardIds.map((cardId) => {
+                const visibleIdx = visibleCards.indexOf(cardId);
+                const renderSlotAfter =
+                  showDropSlot && visibleIdx !== -1 && slotIndex === visibleIdx + 1;
+                return (
+                  <Fragment key={cardId}>
+                    <CardItem
+                      store={store}
+                      cardId={cardId}
+                      canEdit={canEdit}
+                      disableDrag={disableCardDrag}
+                      membersById={membersById}
+                      onlineUserIds={onlineUserIds}
+                      onSelectCard={onSelectCard}
+                      onMoveCard={onMoveCard}
+                    />
+                    {renderSlotAfter ? (
+                      <div className="tandem-drop-slot" data-drop-slot="true" aria-hidden="true" />
+                    ) : null}
+                  </Fragment>
+                );
+              })}
+            </div>
+          )}
+        </SortableContext>
+
+        <div
+          ref={setDropTailRef}
+          data-column-drop-tail={column.id}
+          className={
+            cardIds.length === 0
+              ? 'tandem-column__drop-tail tandem-column__drop-tail--empty'
+              : 'tandem-column__drop-tail'
+          }
+        >
+          {showDropSlot && cardIds.length === 0 ? (
+            <div className="tandem-drop-slot" data-drop-slot="true" aria-hidden="true" />
+          ) : null}
+        </div>
       </div>
 
       {canEdit ? (

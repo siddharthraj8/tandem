@@ -1,11 +1,18 @@
 import type { BoardMemberState } from '@tandem/shared';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
-import { RelativeTime } from '../RelativeTime';
-import { useCard, useColumn, useDescriptionConflict, type BoardStore } from '../../state/boardStore';
+import {
+  useBoardColumnOrder,
+  useBoardSelector,
+  useCard,
+  useColumn,
+  useDescriptionConflict,
+  type BoardStore
+} from '../../state/boardStore';
 import { Button } from '../Button';
 import { Drawer } from '../Drawer';
 import { Input, TextArea } from '../Input';
 import { MemberMarker } from '../MemberMarker';
+import { RelativeTime } from '../RelativeTime';
 
 export interface CardDetailDrawerProps {
   store: BoardStore;
@@ -21,6 +28,7 @@ export interface CardDetailDrawerProps {
     baseDescVersion?: number;
     titleSnapshot: string;
   }) => void;
+  onMoveCard: (cardId: string, toColumnId: string, afterCardId: string | null) => void;
   onDeleteCard: (cardId: string, title: string) => void;
 }
 
@@ -32,10 +40,14 @@ export function CardDetailDrawer({
   onlineUserIds,
   onClose,
   onUpdateCard,
+  onMoveCard,
   onDeleteCard
 }: CardDetailDrawerProps) {
   const card = useCard(store, cardId ?? '');
   const column = useColumn(store, card?.columnId ?? '');
+  const columnOrder = useBoardColumnOrder(store);
+  const columnsById = useBoardSelector(store, (state) => state.view?.columnsById);
+  const cardOrderByColumn = useBoardSelector(store, (state) => state.view?.cardOrderByColumn);
   const conflict = useDescriptionConflict(store);
 
   const [titleDraft, setTitleDraft] = useState('');
@@ -43,25 +55,30 @@ export function CardDetailDrawer({
   const [baseDescVersion, setBaseDescVersion] = useState(0);
   const [titleDirty, setTitleDirty] = useState(false);
   const [descDirty, setDescDirty] = useState(false);
-
+  const [moveColumnId, setMoveColumnId] = useState('');
   const prevCardIdRef = useRef<string | null>(null);
+  const prevCardColumnIdRef = useRef<string>('');
 
   useEffect(() => {
     if (cardId !== prevCardIdRef.current) {
       prevCardIdRef.current = cardId;
       if (!cardId || !card) {
+        prevCardColumnIdRef.current = '';
         setTitleDraft('');
         setDescriptionDraft('');
         setBaseDescVersion(0);
         setTitleDirty(false);
         setDescDirty(false);
+        setMoveColumnId('');
         return;
       }
+      prevCardColumnIdRef.current = card.columnId;
       setTitleDraft(card.title);
       setDescriptionDraft(card.description);
       setBaseDescVersion(card.descVersion);
       setTitleDirty(false);
       setDescDirty(false);
+      setMoveColumnId(card.columnId);
       return;
     }
 
@@ -79,7 +96,20 @@ export function CardDetailDrawer({
         setBaseDescVersion(card.descVersion);
       }
     }
-  }, [card, cardId, titleDirty, descDirty, conflict, titleDraft, descriptionDraft, baseDescVersion]);
+    if (card.columnId !== prevCardColumnIdRef.current) {
+      prevCardColumnIdRef.current = card.columnId;
+      setMoveColumnId(card.columnId);
+    }
+  }, [
+    card,
+    cardId,
+    titleDirty,
+    descDirty,
+    conflict,
+    titleDraft,
+    descriptionDraft,
+    baseDescVersion
+  ]);
 
   const activeConflict = conflict && cardId && conflict.cardId === cardId ? conflict : null;
 
@@ -140,6 +170,15 @@ export function CardDetailDrawer({
     setBaseDescVersion(activeConflict.latestDescVersion);
     setDescDirty(false);
     store.dispatch({ type: 'CLEAR_CONFLICT' });
+  }
+
+  function handleDrawerMove() {
+    if (!card || !canEdit || !moveColumnId || moveColumnId === card.columnId) {
+      return;
+    }
+    const targetIds = cardOrderByColumn?.[moveColumnId] ?? [];
+    const afterCardId = targetIds.length > 0 ? (targetIds[targetIds.length - 1] ?? null) : null;
+    onMoveCard(card.id, moveColumnId, afterCardId);
   }
 
   const lastActor = card ? membersById[card.updatedBy] : undefined;
@@ -209,6 +248,41 @@ export function CardDetailDrawer({
                 <Button variant="secondary" size="sm" onClick={handleUseTheirs}>
                   Use theirs
                 </Button>
+              </div>
+            </div>
+          ) : null}
+
+          {canEdit && columnOrder.length > 1 ? (
+            <div className="tandem-card-drawer-move">
+              <div className="tandem-field">
+                <label className="tandem-field__label" htmlFor="drawer-move-column">
+                  Column
+                </label>
+                <div className="tandem-inline-actions">
+                  <select
+                    id="drawer-move-column"
+                    className="tandem-select"
+                    value={moveColumnId}
+                    onChange={(event) => setMoveColumnId(event.target.value)}
+                  >
+                    {columnOrder.map((colId) => {
+                      const col = columnsById?.[colId];
+                      return col ? (
+                        <option key={colId} value={colId}>
+                          {col.title}
+                        </option>
+                      ) : null;
+                    })}
+                  </select>
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    disabled={!moveColumnId || moveColumnId === card.columnId}
+                    onClick={handleDrawerMove}
+                  >
+                    Move to
+                  </Button>
+                </div>
               </div>
             </div>
           ) : null}

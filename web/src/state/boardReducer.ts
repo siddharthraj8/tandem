@@ -9,6 +9,7 @@ import {
   type MemberPresence,
   type RejectCode
 } from '@tandem/shared';
+import { formatMoveAnnouncement } from '../lib/dragIntent';
 
 export interface PendingOpEntry {
   opId: string;
@@ -47,6 +48,7 @@ export interface BoardStoreState {
   view: BoardState | null;
   ephemeral: EphemeralPresenceState;
   lastNotice: BoardNotice | null;
+  lastAnnouncement: string;
   descriptionConflict: DescriptionConflict | null;
   activityItems: ActivityItem[];
   activityNextBeforeSeq: number | null;
@@ -65,6 +67,7 @@ export const INITIAL_BOARD_STORE_STATE: BoardStoreState = {
     membersByUserId: {}
   },
   lastNotice: null,
+  lastAnnouncement: '',
   descriptionConflict: null,
   activityItems: [],
   activityNextBeforeSeq: null,
@@ -241,10 +244,33 @@ export function boardReducer(
         return state;
       }
       const pending = [...state.pending, action.entry];
+      const nextView = recomputeView(state.confirmed, pending);
+      let lastAnnouncement = state.lastAnnouncement;
+      if (nextView && action.entry.op.type === 'card.move') {
+        const movedCard = nextView.cardsById[action.entry.op.cardId];
+        const destColumn = nextView.columnsById[action.entry.op.toColumnId];
+        const destOrder = nextView.cardOrderByColumn[action.entry.op.toColumnId] ?? [];
+        const positionIndex = destOrder.indexOf(action.entry.op.cardId);
+        if (movedCard && destColumn && positionIndex !== -1) {
+          lastAnnouncement = formatMoveAnnouncement(
+            movedCard.title,
+            destColumn.title,
+            positionIndex,
+            destOrder.length
+          );
+        }
+      } else if (nextView && action.entry.op.type === 'column.move') {
+        const movedColumn = nextView.columnsById[action.entry.op.columnId];
+        const colIndex = nextView.columnOrder.indexOf(action.entry.op.columnId);
+        if (movedColumn && colIndex !== -1) {
+          lastAnnouncement = `Moved column ${movedColumn.title} to position ${colIndex + 1} of ${nextView.columnOrder.length}.`;
+        }
+      }
       return {
         ...state,
         pending,
-        view: recomputeView(state.confirmed, pending)
+        view: nextView,
+        lastAnnouncement
       };
     }
 
@@ -440,6 +466,7 @@ export function boardReducer(
         ...state,
         pending: nextPending,
         view: nextView,
+        lastAnnouncement: action.message,
         lastNotice: {
           id: action.opId,
           kind: 'error',

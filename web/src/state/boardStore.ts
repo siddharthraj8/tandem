@@ -25,6 +25,7 @@ export class BoardStore {
   private state: BoardStoreState = INITIAL_BOARD_STORE_STATE;
   private readonly listeners = new Set<() => void>();
   private sendWsMessage: ((message: ClientMessage) => boolean) | null = null;
+  private beforeViewMutation: ((action: BoardStoreAction) => void) | null = null;
 
   subscribe = (listener: () => void): (() => void) => {
     this.listeners.add(listener);
@@ -41,10 +42,17 @@ export class BoardStore {
     this.sendWsMessage = sender;
   }
 
+  attachBeforeViewMutation(hook: ((action: BoardStoreAction) => void) | null): void {
+    this.beforeViewMutation = hook;
+  }
+
   dispatch(action: BoardStoreAction): void {
     const next = boardReducer(this.state, action);
     if (next === this.state) {
       return;
+    }
+    if (next.view !== this.state.view) {
+      this.beforeViewMutation?.(action);
     }
     this.state = next;
     for (const listener of this.listeners) {
@@ -214,6 +222,10 @@ export function useCard(store: BoardStore, cardId: string): CardState | undefine
 
 export function useBoardNotice(store: BoardStore): BoardNotice | null {
   return useBoardSelector(store, (state) => state.lastNotice);
+}
+
+export function useBoardAnnouncement(store: BoardStore): string {
+  return useBoardSelector(store, (state) => state.lastAnnouncement);
 }
 
 export function useDescriptionConflict(store: BoardStore): DescriptionConflict | null {

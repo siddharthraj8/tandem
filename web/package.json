@@ -10,6 +10,9 @@
     "typecheck": "tsc -p tsconfig.json --noEmit"
   },
   "dependencies": {
+    "@dnd-kit/core": "^6.3.1",
+    "@dnd-kit/sortable": "^10.0.0",
+    "@dnd-kit/utilities": "^3.2.2",
     "@fontsource/atkinson-hyperlegible-next": "^5.3.1",
     "@fontsource/schibsted-grotesk": "^5.3.1",
     "@tandem/shared": "*",

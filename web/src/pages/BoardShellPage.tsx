@@ -1,6 +1,7 @@
 import type { AuthResponse, BoardMemberState, InviteRole } from '@tandem/shared';
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { ActivityRail } from '../components/board/ActivityRail';
+import { BoardAnnouncer } from '../components/board/BoardAnnouncer';
 import { BoardCanvas } from '../components/board/BoardCanvas';
 import { CardDetailDrawer } from '../components/board/CardDetailDrawer';
 import { Button } from '../components/Button';
@@ -236,6 +237,33 @@ export function BoardShellPage({
         ...(input.description !== undefined
           ? { description: input.description, baseDescVersion: input.baseDescVersion ?? 0 }
           : {})
+      });
+    },
+    [store, session.user.id]
+  );
+
+  const handleMoveCard = useCallback(
+    (cardId: string, toColumnId: string, afterCardId: string | null) => {
+      const card = store.getSnapshot().view?.cardsById[cardId];
+      store.submitOp(session.user.id, {
+        type: 'card.move',
+        cardId,
+        toColumnId,
+        afterCardId,
+        ...(card ? { title: card.title } : {})
+      });
+    },
+    [store, session.user.id]
+  );
+
+  const handleMoveColumn = useCallback(
+    (columnId: string, afterColumnId: string | null) => {
+      const column = store.getSnapshot().view?.columnsById[columnId];
+      store.submitOp(session.user.id, {
+        type: 'column.move',
+        columnId,
+        afterColumnId,
+        ...(column ? { title: column.title } : {})
       });
     },
     [store, session.user.id]
@@ -516,6 +544,7 @@ export function BoardShellPage({
       />
 
       <div className="tandem-board-workspace">
+        <BoardAnnouncer store={store} />
         <main className="tandem-board-canvas">
           {boardNotice ? (
             <div className="tandem-board-notice" role="alert">
@@ -542,6 +571,8 @@ export function BoardShellPage({
             membersById={membersById}
             onlineUserIds={onlineUserIds}
             onSelectCard={handleSelectCard}
+            onMoveCard={handleMoveCard}
+            onMoveColumn={handleMoveColumn}
             onCreateColumn={handleCreateColumn}
             onRenameColumn={handleRenameColumn}
             onDeleteColumn={handleDeleteColumn}
@@ -569,6 +600,7 @@ export function BoardShellPage({
         onlineUserIds={onlineUserIds}
         onClose={() => setSelectedCardId(null)}
         onUpdateCard={handleUpdateCard}
+        onMoveCard={handleMoveCard}
         onDeleteCard={handleDeleteCard}
       />
 

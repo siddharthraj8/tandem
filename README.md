@@ -2,7 +2,7 @@
 
 A real-time collaborative kanban board where up to 6 teammates can edit, reorder, and drag cards together without state drifting.
 
-Live app: add your Vercel URL after deploying (click **Try the demo** on the sign-in page to open a seeded board with `Maya (bot)`, a scripted teammate that edits and moves cards live).
+Live app: [tandem-psi-nine.vercel.app](https://tandem-psi-nine.vercel.app) (click **Try the demo** on the sign-in page to open a seeded board with `Maya (bot)`, a scripted teammate that edits and moves cards live; first request may take ~30–50s while the free API instance wakes up).
 
 ![Two windows side by side during a remote card drag](docs/two-window-demo.png)
 

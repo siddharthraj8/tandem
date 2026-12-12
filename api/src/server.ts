@@ -3,6 +3,7 @@ import type { BoardRole } from '@tandem/shared';
 import { createApp } from './app.js';
 import { loadEnv } from './config/env.js';
 import { createDbClient } from './db/client.js';
+import { runMigrations } from './db/migrate.js';
 import { createLogger } from './lib/logger.js';
 import { createWsTicketStore } from './services/auth/wsTickets.js';
 import { DemoBotManager } from './services/demo/demoBot.js';
@@ -55,11 +56,27 @@ botRef.current = new DemoBotManager({
   logger
 });
 
-server.listen(env.PORT, () => {
-  logger.info('api_listening', {
-    port: env.PORT,
-    nodeEnv: env.NODE_ENV
+async function start(): Promise<void> {
+  if (process.env.RUN_MIGRATIONS === 'true') {
+    const migrationResult = await runMigrations(sql);
+    logger.info('migrations_complete', {
+      applied: migrationResult.applied,
+      skippedCount: migrationResult.skipped.length
+    });
+  }
+
+  server.listen(env.PORT, () => {
+    logger.info('api_listening', {
+      port: env.PORT,
+      nodeEnv: env.NODE_ENV
+    });
   });
+}
+
+void start().catch(async (err: unknown) => {
+  logger.error('api_start_failed', { error: err });
+  await sql.end({ timeout: 5 });
+  process.exit(1);
 });
 
 let shuttingDown = false;

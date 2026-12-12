@@ -5,8 +5,9 @@
   "type": "module",
   "scripts": {
     "dev": "tsx watch --env-file-if-exists=../.env src/server.ts",
-    "build": "tsc -p tsconfig.json",
+    "build": "tsc -p tsconfig.json && node -e \"const fs=require('fs'),p=require('path');fs.mkdirSync('dist/db/migrations',{recursive:true});for(const f of fs.readdirSync('src/db/migrations'))fs.copyFileSync(p.join('src/db/migrations',f),p.join('dist/db/migrations',f));\"",
     "start": "node --env-file-if-exists=../.env dist/server.js",
+    "start:prod": "RUN_MIGRATIONS=true node dist/server.js",
     "migrate": "tsx --env-file-if-exists=../.env src/db/migrate.ts",
     "typecheck": "tsc -p tsconfig.typecheck.json --noEmit",
     "test:convergence": "tsx --env-file-if-exists=../.env tests/scripts/runConvergence.ts"

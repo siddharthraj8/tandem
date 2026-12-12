@@ -1,25 +1,25 @@
 Convergence fuzz summary (20/20 seeds passed)
 Clients per seed: 5 | Target ops per seed: 300
-Total ops sent: 6060 | Committed: 3697 | Rejected: 2418
-Total runtime: 108.28s
+Total ops sent: 6060 | Committed: 3831 | Rejected: 2277
+Total runtime: 88.18s
 
-seed=01 sent=303 committed=180 rejected=126 dups=14 reconnects=2 cols=12 cards=74 ms=6675
-seed=02 sent=303 committed=187 rejected=119 dups=13 reconnects=2 cols=12 cards=59 ms=5636
-seed=03 sent=303 committed=194 rejected=112 dups=10 reconnects=2 cols=10 cards=61 ms=5698
-seed=04 sent=303 committed=151 rejected=152 dups=11 reconnects=2 cols=12 cards=49 ms=5227
-seed=05 sent=303 committed=207 rejected=96 dups=13 reconnects=2 cols=12 cards=70 ms=6022
-seed=06 sent=303 committed=182 rejected=123 dups=10 reconnects=2 cols=12 cards=75 ms=6225
-seed=07 sent=303 committed=183 rejected=125 dups=11 reconnects=2 cols=12 cards=67 ms=5808
-seed=08 sent=303 committed=197 rejected=110 dups=19 reconnects=2 cols=11 cards=75 ms=6635
-seed=09 sent=303 committed=219 rejected=85 dups=15 reconnects=2 cols=12 cards=84 ms=7136
-seed=10 sent=303 committed=188 rejected=120 dups=15 reconnects=2 cols=12 cards=67 ms=5826
-seed=11 sent=303 committed=170 rejected=136 dups=8 reconnects=2 cols=12 cards=72 ms=4579
-seed=12 sent=303 committed=209 rejected=97 dups=12 reconnects=2 cols=12 cards=66 ms=5340
-seed=13 sent=303 committed=171 rejected=138 dups=14 reconnects=2 cols=12 cards=52 ms=3883
-seed=14 sent=303 committed=191 rejected=113 dups=12 reconnects=2 cols=10 cards=69 ms=4057
-seed=15 sent=303 committed=149 rejected=159 dups=10 reconnects=2 cols=12 cards=62 ms=4293
-seed=16 sent=303 committed=153 rejected=152 dups=11 reconnects=2 cols=12 cards=43 ms=5038
-seed=17 sent=303 committed=188 rejected=117 dups=11 reconnects=2 cols=12 cards=63 ms=4375
-seed=18 sent=303 committed=195 rejected=113 dups=11 reconnects=2 cols=12 cards=59 ms=4851
-seed=19 sent=303 committed=191 rejected=113 dups=14 reconnects=2 cols=12 cards=55 ms=5848
-seed=20 sent=303 committed=192 rejected=112 dups=16 reconnects=2 cols=12 cards=67 ms=5063
+seed=01 sent=303 committed=182 rejected=122 dups=14 reconnects=2 cols=12 cards=74 ms=5227
+seed=02 sent=303 committed=191 rejected=114 dups=7 reconnects=2 cols=12 cards=60 ms=4409
+seed=03 sent=303 committed=209 rejected=94 dups=9 reconnects=2 cols=9 cards=71 ms=4501
+seed=04 sent=303 committed=168 rejected=137 dups=11 reconnects=2 cols=12 cards=60 ms=4193
+seed=05 sent=303 committed=200 rejected=105 dups=15 reconnects=2 cols=12 cards=75 ms=4392
+seed=06 sent=303 committed=177 rejected=127 dups=11 reconnects=2 cols=12 cards=71 ms=4194
+seed=07 sent=303 committed=191 rejected=118 dups=11 reconnects=2 cols=12 cards=69 ms=4191
+seed=08 sent=303 committed=203 rejected=101 dups=19 reconnects=2 cols=12 cards=76 ms=4428
+seed=09 sent=303 committed=233 rejected=72 dups=13 reconnects=2 cols=12 cards=91 ms=4649
+seed=10 sent=303 committed=187 rejected=120 dups=13 reconnects=2 cols=12 cards=61 ms=4350
+seed=11 sent=303 committed=179 rejected=126 dups=9 reconnects=2 cols=12 cards=71 ms=4363
+seed=12 sent=303 committed=226 rejected=78 dups=12 reconnects=2 cols=12 cards=71 ms=4645
+seed=13 sent=303 committed=155 rejected=152 dups=14 reconnects=2 cols=12 cards=48 ms=4165
+seed=14 sent=303 committed=196 rejected=109 dups=9 reconnects=2 cols=10 cards=74 ms=4230
+seed=15 sent=303 committed=180 rejected=130 dups=13 reconnects=2 cols=12 cards=67 ms=4434
+seed=16 sent=303 committed=181 rejected=123 dups=8 reconnects=2 cols=11 cards=51 ms=4310
+seed=17 sent=303 committed=207 rejected=99 dups=11 reconnects=2 cols=12 cards=64 ms=4338
+seed=18 sent=303 committed=179 rejected=129 dups=9 reconnects=2 cols=12 cards=51 ms=4236
+seed=19 sent=303 committed=188 rejected=117 dups=15 reconnects=2 cols=12 cards=53 ms=4407
+seed=20 sent=303 committed=199 rejected=104 dups=14 reconnects=2 cols=12 cards=67 ms=4466

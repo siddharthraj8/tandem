@@ -16,11 +16,13 @@
     "lint": "eslint .",
     "typecheck": "npm run typecheck --workspace=shared && npm run typecheck --workspace=api && npm run typecheck --workspace=web",
     "test": "vitest run",
-    "test:convergence": "npm run test:convergence --workspace=api"
+    "test:convergence": "npm run test:convergence --workspace=api",
+    "test:e2e": "playwright test"
   },
   "devDependencies": {
     "@axe-core/playwright": "^4.14.1",
     "@eslint/js": "^9.22.0",
+    "@playwright/test": "^1.66.0",
     "axe-core": "^4.14.1",
     "eslint": "^9.22.0",
     "globals": "^16.0.0",

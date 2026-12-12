@@ -9,7 +9,7 @@ export default tseslint.config(
   js.configs.recommended,
   ...tseslint.configs.recommended,
   {
-    files: ['shared/**/*.ts', 'api/**/*.ts', 'eslint.config.mjs', 'vitest.config.ts'],
+    files: ['shared/**/*.ts', 'api/**/*.ts', 'tests/**/*.ts', 'playwright.config.ts', 'eslint.config.mjs', 'vitest.config.ts'],
     languageOptions: {
       globals: {
         ...globals.node

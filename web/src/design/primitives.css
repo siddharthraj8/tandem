@@ -95,6 +95,12 @@
   min-height: 38px;
 }
 
+.tandem-input::placeholder,
+.tandem-textarea::placeholder {
+  color: var(--text-slate);
+  opacity: 1;
+}
+
 .tandem-textarea {
   min-height: 112px;
   resize: vertical;

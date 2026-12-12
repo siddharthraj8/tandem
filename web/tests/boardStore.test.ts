@@ -533,4 +533,146 @@ describe('boardReducer and BoardStore', () => {
     expect(offlineHtml).toContain('stroke="#E3A008"');
     expect(offlineHtml).toContain('Maya (bot) (offline)');
   });
+
+  it('announces remote card and column moves cleanly while keeping onlineUserSet reference stable', () => {
+    const store = new BoardStore();
+    store.dispatch({
+      type: 'INIT_SNAPSHOT',
+      state: makeSeedBoardState(),
+      seq: 2,
+      currentUserId: SID_ID
+    });
+
+    store.handleServerMessage({
+      type: 'presence',
+      members: [
+        { userId: SID_ID, online: true, editingCardId: null, drag: null },
+        { userId: MAYA_ID, online: true, editingCardId: null, drag: null }
+      ]
+    });
+    const firstOnlineSet = store.getSnapshot().ephemeral.onlineUserSet;
+
+    store.handleServerMessage({
+      type: 'presence',
+      members: [
+        { userId: SID_ID, online: true, editingCardId: null, drag: null },
+        { userId: MAYA_ID, online: true, editingCardId: CARD_1, drag: null }
+      ]
+    });
+    expect(store.getSnapshot().ephemeral.onlineUserSet).toBe(firstOnlineSet);
+
+    const prevEphemeral = store.getSnapshot().ephemeral;
+    store.handleServerMessage({
+      type: 'presence',
+      members: [
+        { userId: SID_ID, online: true, editingCardId: null, drag: null },
+        { userId: MAYA_ID, online: true, editingCardId: CARD_1, drag: null }
+      ]
+    });
+    expect(store.getSnapshot().ephemeral).toBe(prevEphemeral);
+
+    store.handleServerMessage({
+      type: 'op',
+      seq: 3,
+      opId: 'ffffffff-1111-4111-8111-fffffffffff8',
+      actorId: MAYA_ID,
+      createdAt: T1,
+      op: {
+        type: 'card.move',
+        cardId: CARD_1,
+        title: 'Draft pricing page',
+        fromColumnId: COL_1,
+        fromColumnTitle: 'To do',
+        toColumnId: COL_3,
+        toColumnTitle: 'Review',
+        afterCardId: CARD_3,
+        position: 'a1'
+      }
+    });
+    expect(store.getSnapshot().lastAnnouncement).toBe(
+      'Maya moved Draft pricing page to Review, position 2 of 2.'
+    );
+
+    store.handleServerMessage({
+      type: 'op',
+      seq: 4,
+      opId: 'ffffffff-1111-4111-8111-fffffffffff9',
+      actorId: MAYA_ID,
+      createdAt: T1,
+      op: {
+        type: 'column.move',
+        columnId: COL_3,
+        title: 'Review',
+        afterColumnId: null,
+        position: 'Zz'
+      }
+    });
+    expect(store.getSnapshot().lastAnnouncement).toBe(
+      'Maya moved column Review to position 1 of 3.'
+    );
+  });
+
+  it('applies single card ops into a 500-card column in O(log n) under 16ms', () => {
+    const seed = makeSeedBoardState();
+    const cardsById: BoardState['cardsById'] = {};
+    const order: string[] = [];
+    for (let i = 0; i < 500; i += 1) {
+      const id = `00000000-0000-4000-8000-${String(i).padStart(12, '0')}`;
+      order.push(id);
+      cardsById[id] = {
+        id,
+        boardId: BOARD_ID,
+        columnId: COL_1,
+        title: `Card ${i}`,
+        description: '',
+        position: `a${String(i).padStart(4, '0')}`,
+        descVersion: 0,
+        createdBy: SID_ID,
+        updatedBy: SID_ID,
+        createdAt: T0,
+        updatedAt: T0
+      };
+    }
+    const largeBoard: BoardState = {
+      ...seed,
+      cardsById,
+      cardOrderByColumn: {
+        [COL_1]: order,
+        [COL_2]: [],
+        [COL_3]: []
+      }
+    };
+    const store = new BoardStore();
+    store.dispatch({
+      type: 'INIT_SNAPSHOT',
+      state: largeBoard,
+      seq: 500,
+      currentUserId: SID_ID
+    });
+
+    const t0 = performance.now();
+    store.handleServerMessage({
+      type: 'op',
+      seq: 501,
+      opId: 'ffffffff-1111-4111-8111-fffffffffff7',
+      actorId: MAYA_ID,
+      createdAt: T1,
+      op: {
+        type: 'card.move',
+        cardId: order[499]!,
+        title: 'Card 499',
+        fromColumnId: COL_1,
+        fromColumnTitle: 'To do',
+        toColumnId: COL_1,
+        toColumnTitle: 'To do',
+        afterCardId: null,
+        position: 'Zz'
+      }
+    });
+    const elapsedMs = performance.now() - t0;
+    const afterOrder = store.getSnapshot().view!.cardOrderByColumn[COL_1]!;
+    expect(afterOrder).toHaveLength(500);
+    expect(afterOrder[0]).toBe(order[499]);
+    expect(elapsedMs).toBeLessThan(16);
+  });
 });

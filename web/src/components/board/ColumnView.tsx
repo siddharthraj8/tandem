@@ -1,13 +1,25 @@
 import { useDroppable } from '@dnd-kit/core';
 import { SortableContext, useSortable, verticalListSortingStrategy } from '@dnd-kit/sortable';
 import type { BoardMemberState } from '@tandem/shared';
-import { Fragment, memo, useState, type FormEvent } from 'react';
+import {
+  Fragment,
+  memo,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type FormEvent
+} from 'react';
 import { getMarkerSpec } from '../../design/markers';
 import {
-  computeDropSlotIndex,
-  makeColumnDropId,
-  makeColumnSortId
-} from '../../lib/dragIntent';
+  CARD_NO_DESC_OUTER_HEIGHT,
+  CARD_WITH_DESC_OUTER_HEIGHT,
+  computeVirtualWindow,
+  DEFAULT_CARD_OUTER_HEIGHT,
+  VIRTUALIZE_CARD_THRESHOLD
+} from '../../lib/columnVirtualizer';
+import { makeColumnDropId, makeColumnSortId } from '../../lib/dragIntent';
 import {
   useCard,
   useColumn,
@@ -64,6 +76,412 @@ function RemoteDragSlot({
   );
 }
 
+interface ColumnCardsBodyProps {
+  store: BoardStore;
+  columnId: string;
+  canEdit: boolean;
+  membersById: Readonly<Record<string, BoardMemberState>>;
+  onlineUserIds: ReadonlySet<string>;
+  dropSlotAfterCardId: string | null | undefined;
+  draggedCardId: string | null;
+  disableCardDrag: boolean;
+  setDropBodyRef: (node: HTMLElement | null) => void;
+  onSelectCard: (cardId: string) => void;
+  onMoveCard: (cardId: string, toColumnId: string, afterCardId: string | null) => void;
+}
+
+const ColumnCardsBody = memo(function ColumnCardsBody({
+  store,
+  columnId,
+  canEdit,
+  membersById,
+  onlineUserIds,
+  dropSlotAfterCardId,
+  draggedCardId,
+  disableCardDrag,
+  setDropBodyRef,
+  onSelectCard,
+  onMoveCard
+}: ColumnCardsBodyProps) {
+  const cardIds = useColumnCardIds(store, columnId);
+  const remoteDrag = useColumnRemoteDrag(store, columnId);
+  const remoteDragCard = useCard(store, remoteDrag?.cardId ?? '');
+
+  const scrollElRef = useRef<HTMLDivElement | null>(null);
+  const heightsRef = useRef<Map<string, number>>(new Map());
+  const rowObserverRef = useRef<ResizeObserver | null>(null);
+  const rowCardMapRef = useRef<WeakMap<Element, string>>(new WeakMap());
+  const observedRowsRef = useRef<WeakSet<Element>>(new WeakSet());
+  const pendingMeasureRafRef = useRef<number | null>(null);
+  const pendingScrollRafRef = useRef<number | null>(null);
+
+  const [scrollTop, setScrollTop] = useState(0);
+  const [viewportHeight, setViewportHeight] = useState(640);
+  const [measureVersion, setMeasureVersion] = useState(0);
+
+  const shouldVirtualize = cardIds.length > VIRTUALIZE_CARD_THRESHOLD;
+
+  const scheduleMeasureBump = useCallback(() => {
+    if (pendingMeasureRafRef.current !== null || typeof requestAnimationFrame === 'undefined') {
+      return;
+    }
+    pendingMeasureRafRef.current = requestAnimationFrame(() => {
+      pendingMeasureRafRef.current = null;
+      setMeasureVersion((v) => v + 1);
+    });
+  }, []);
+
+  useEffect(() => {
+    if (!shouldVirtualize || typeof ResizeObserver === 'undefined') {
+      return;
+    }
+    const observer = new ResizeObserver((entries) => {
+      let changed = false;
+      for (const entry of entries) {
+        const cardId = rowCardMapRef.current.get(entry.target);
+        if (!cardId) {
+          continue;
+        }
+        const blockHeight = entry.borderBoxSize?.[0]?.blockSize ?? entry.contentRect.height;
+        const rounded = Math.round(blockHeight);
+        if (rounded <= 0) {
+          continue;
+        }
+        const prev = heightsRef.current.get(cardId);
+        if (prev === undefined || Math.abs(prev - rounded) >= 1) {
+          heightsRef.current.set(cardId, rounded);
+          changed = true;
+        }
+      }
+      if (changed) {
+        scheduleMeasureBump();
+      }
+    });
+    rowObserverRef.current = observer;
+    observedRowsRef.current = new WeakSet();
+
+    return () => {
+      observer.disconnect();
+      rowObserverRef.current = null;
+      if (pendingMeasureRafRef.current !== null) {
+        cancelAnimationFrame(pendingMeasureRafRef.current);
+        pendingMeasureRafRef.current = null;
+      }
+    };
+  }, [shouldVirtualize, scheduleMeasureBump]);
+
+  useEffect(() => {
+    if (!shouldVirtualize) {
+      return;
+    }
+    const observer = rowObserverRef.current;
+    const scrollEl = scrollElRef.current;
+    if (!observer || !scrollEl) {
+      return;
+    }
+    for (const row of scrollEl.querySelectorAll('[data-virtual-row-card-id]')) {
+      const cardId = row.getAttribute('data-virtual-row-card-id');
+      if (!cardId) {
+        continue;
+      }
+      rowCardMapRef.current.set(row, cardId);
+      if (!observedRowsRef.current.has(row)) {
+        observedRowsRef.current.add(row);
+        observer.observe(row);
+      }
+    }
+  });
+
+  useEffect(() => {
+    const scrollEl = scrollElRef.current;
+    if (!shouldVirtualize || !scrollEl) {
+      return;
+    }
+    const updateViewport = () => {
+      const nextHeight = scrollEl.clientHeight;
+      if (nextHeight > 0) {
+        setViewportHeight((prev) => (Math.abs(prev - nextHeight) >= 1 ? nextHeight : prev));
+      }
+    };
+    updateViewport();
+    if (typeof ResizeObserver === 'undefined') {
+      return;
+    }
+    const viewportObserver = new ResizeObserver(updateViewport);
+    viewportObserver.observe(scrollEl);
+    return () => {
+      viewportObserver.disconnect();
+    };
+  }, [shouldVirtualize]);
+
+  useEffect(() => {
+    return () => {
+      if (pendingScrollRafRef.current !== null) {
+        cancelAnimationFrame(pendingScrollRafRef.current);
+      }
+    };
+  }, []);
+
+  const attachBodyRef = useCallback(
+    (node: HTMLDivElement | null) => {
+      scrollElRef.current = node;
+      setDropBodyRef(node);
+      if (node && node.clientHeight > 0) {
+        setViewportHeight((prev) => (Math.abs(prev - node.clientHeight) >= 1 ? node.clientHeight : prev));
+      }
+    },
+    [setDropBodyRef]
+  );
+
+  const handleScroll = useCallback(() => {
+    const el = scrollElRef.current;
+    if (!shouldVirtualize || !el) {
+      return;
+    }
+    if (pendingScrollRafRef.current !== null || typeof requestAnimationFrame === 'undefined') {
+      return;
+    }
+    pendingScrollRafRef.current = requestAnimationFrame(() => {
+      pendingScrollRafRef.current = null;
+      if (scrollElRef.current) {
+        setScrollTop(scrollElRef.current.scrollTop);
+      }
+    });
+  }, [shouldVirtualize]);
+
+  const getEstimatedHeight = useCallback(
+    (cardId: string) => {
+      const cached = heightsRef.current.get(cardId);
+      if (cached !== undefined) {
+        return cached;
+      }
+      const card = store.getSnapshot().view?.cardsById[cardId];
+      if (!card) {
+        return DEFAULT_CARD_OUTER_HEIGHT;
+      }
+      return card.description.trim().length > 0
+        ? CARD_WITH_DESC_OUTER_HEIGHT
+        : CARD_NO_DESC_OUTER_HEIGHT;
+    },
+    [store]
+  );
+
+  const virtualWindow = useMemo(
+    () =>
+      measureVersion >= 0
+        ? computeVirtualWindow({
+            itemIds: cardIds,
+            scrollTop,
+            viewportHeight,
+            getEstimatedHeight
+          })
+        : computeVirtualWindow({
+            itemIds: cardIds,
+            scrollTop,
+            viewportHeight,
+            getEstimatedHeight
+          }),
+    [cardIds, scrollTop, viewportHeight, getEstimatedHeight, measureVersion]
+  );
+
+  const visibleSlice = useMemo(() => {
+    if (!virtualWindow.virtualized) {
+      return cardIds as string[];
+    }
+    return cardIds.slice(virtualWindow.startIndex, virtualWindow.endIndex + 1);
+  }, [cardIds, virtualWindow.virtualized, virtualWindow.startIndex, virtualWindow.endIndex]);
+
+  const visibleContainsDragged =
+    draggedCardId !== null && visibleSlice.includes(draggedCardId);
+  const pinOutOfWindowDragged =
+    virtualWindow.virtualized && draggedCardId !== null && !visibleContainsDragged;
+
+  const sortableItems = useMemo(() => {
+    if (!virtualWindow.virtualized) {
+      return visibleSlice;
+    }
+    return pinOutOfWindowDragged && draggedCardId ? [...visibleSlice, draggedCardId] : visibleSlice;
+  }, [virtualWindow.virtualized, visibleSlice, pinOutOfWindowDragged, draggedCardId]);
+
+  const showDropSlot = dropSlotAfterCardId !== undefined;
+  const remoteActor = remoteDrag ? membersById[remoteDrag.actorId] : undefined;
+  const showRemoteDrag = remoteDrag !== undefined && remoteDragCard !== undefined;
+
+  let remoteAnchorMatched = false;
+  if (showRemoteDrag && remoteDrag.afterCardId !== null) {
+    remoteAnchorMatched = visibleSlice.includes(remoteDrag.afterCardId);
+  }
+
+  const showTopLocalSlot =
+    showDropSlot && dropSlotAfterCardId === null && (!virtualWindow.virtualized || virtualWindow.startIndex === 0);
+  const showTopRemoteSlot =
+    showRemoteDrag && remoteDrag.afterCardId === null && (!virtualWindow.virtualized || virtualWindow.startIndex === 0);
+
+  return (
+    <div ref={attachBodyRef} className="tandem-column__body" onScroll={handleScroll}>
+      <SortableContext id={columnId} items={sortableItems} strategy={verticalListSortingStrategy}>
+        {cardIds.length === 0 ? (
+          <p className="tandem-column__empty">Nothing here. Drag a card in or add one.</p>
+        ) : (
+          <div
+            className={
+              virtualWindow.virtualized
+                ? 'tandem-column__cards tandem-column__cards--virtual'
+                : 'tandem-column__cards'
+            }
+          >
+            {virtualWindow.virtualized && virtualWindow.topSpacerPx > 0 ? (
+              <div
+                className="tandem-virtual-spacer"
+                style={{ height: `${virtualWindow.topSpacerPx}px` }}
+                aria-hidden="true"
+              />
+            ) : null}
+
+            {showTopLocalSlot ? (
+              <div
+                className={
+                  virtualWindow.virtualized
+                    ? 'tandem-drop-slot tandem-drop-slot--virtual-top'
+                    : 'tandem-drop-slot'
+                }
+                data-drop-slot="true"
+                aria-hidden="true"
+              />
+            ) : null}
+            {showTopRemoteSlot ? (
+              <RemoteDragSlot
+                actorName={remoteActor?.displayName ?? 'Teammate'}
+                markerIndex={remoteActor?.markerIndex ?? 0}
+                cardTitle={remoteDragCard.title}
+              />
+            ) : null}
+
+            {visibleSlice.map((cardId) => {
+              const renderSlotAfter = showDropSlot && dropSlotAfterCardId === cardId;
+              const renderRemoteAfter = showRemoteDrag && remoteDrag.afterCardId === cardId;
+
+              if (virtualWindow.virtualized) {
+                return (
+                  <div
+                    key={cardId}
+                    data-virtual-row-card-id={cardId}
+                    className="tandem-virtual-row"
+                  >
+                    <CardItem
+                      store={store}
+                      cardId={cardId}
+                      canEdit={canEdit}
+                      disableDrag={disableCardDrag}
+                      membersById={membersById}
+                      onlineUserIds={onlineUserIds}
+                      onSelectCard={onSelectCard}
+                      onMoveCard={onMoveCard}
+                    />
+                    {renderSlotAfter ? (
+                      <div
+                        className="tandem-drop-slot tandem-drop-slot--virtual-after"
+                        data-drop-slot="true"
+                        aria-hidden="true"
+                      />
+                    ) : null}
+                    {renderRemoteAfter ? (
+                      <RemoteDragSlot
+                        actorName={remoteActor?.displayName ?? 'Teammate'}
+                        markerIndex={remoteActor?.markerIndex ?? 0}
+                        cardTitle={remoteDragCard.title}
+                      />
+                    ) : null}
+                  </div>
+                );
+              }
+
+              return (
+                <Fragment key={cardId}>
+                  <CardItem
+                    store={store}
+                    cardId={cardId}
+                    canEdit={canEdit}
+                    disableDrag={disableCardDrag}
+                    membersById={membersById}
+                    onlineUserIds={onlineUserIds}
+                    onSelectCard={onSelectCard}
+                    onMoveCard={onMoveCard}
+                  />
+                  {renderSlotAfter ? (
+                    <div className="tandem-drop-slot" data-drop-slot="true" aria-hidden="true" />
+                  ) : null}
+                  {renderRemoteAfter ? (
+                    <RemoteDragSlot
+                      actorName={remoteActor?.displayName ?? 'Teammate'}
+                      markerIndex={remoteActor?.markerIndex ?? 0}
+                      cardTitle={remoteDragCard.title}
+                    />
+                  ) : null}
+                </Fragment>
+              );
+            })}
+
+            {virtualWindow.virtualized && virtualWindow.bottomSpacerPx > 0 ? (
+              <div
+                className="tandem-virtual-spacer"
+                style={{ height: `${virtualWindow.bottomSpacerPx}px` }}
+                aria-hidden="true"
+              />
+            ) : null}
+
+            {pinOutOfWindowDragged && draggedCardId ? (
+              <div className="tandem-virtual-pinned-drag" aria-hidden="true">
+                <CardItem
+                  store={store}
+                  cardId={draggedCardId}
+                  canEdit={canEdit}
+                  disableDrag={disableCardDrag}
+                  membersById={membersById}
+                  onlineUserIds={onlineUserIds}
+                  onSelectCard={onSelectCard}
+                  onMoveCard={onMoveCard}
+                />
+              </div>
+            ) : null}
+
+            {showRemoteDrag &&
+            !virtualWindow.virtualized &&
+            remoteDrag.afterCardId !== null &&
+            !remoteAnchorMatched ? (
+              <RemoteDragSlot
+                actorName={remoteActor?.displayName ?? 'Teammate'}
+                markerIndex={remoteActor?.markerIndex ?? 0}
+                cardTitle={remoteDragCard.title}
+              />
+            ) : null}
+          </div>
+        )}
+      </SortableContext>
+
+      <div
+        data-column-drop-tail={columnId}
+        className={
+          cardIds.length === 0
+            ? 'tandem-column__drop-tail tandem-column__drop-tail--empty'
+            : 'tandem-column__drop-tail'
+        }
+      >
+        {showDropSlot && cardIds.length === 0 ? (
+          <div className="tandem-drop-slot" data-drop-slot="true" aria-hidden="true" />
+        ) : null}
+        {showRemoteDrag && cardIds.length === 0 ? (
+          <RemoteDragSlot
+            actorName={remoteActor?.displayName ?? 'Teammate'}
+            markerIndex={remoteActor?.markerIndex ?? 0}
+            cardTitle={remoteDragCard.title}
+          />
+        ) : null}
+      </div>
+    </div>
+  );
+});
+
 export const ColumnView = memo(function ColumnView({
   store,
   columnId,
@@ -82,8 +500,6 @@ export const ColumnView = memo(function ColumnView({
 }: ColumnViewProps) {
   const column = useColumn(store, columnId);
   const cardIds = useColumnCardIds(store, columnId);
-  const remoteDrag = useColumnRemoteDrag(store, columnId);
-  const remoteDragCard = useCard(store, remoteDrag?.cardId ?? '');
 
   const [renaming, setRenaming] = useState(false);
   const [titleDraft, setTitleDraft] = useState('');
@@ -104,7 +520,7 @@ export const ColumnView = memo(function ColumnView({
     disabled: disableColumnSort
   });
 
-  const { setNodeRef: setDropTailRef } = useDroppable({
+  const { setNodeRef: setDropBodyRef } = useDroppable({
     id: makeColumnDropId(columnId),
     data: {
       kind: 'column',
@@ -145,19 +561,6 @@ export const ColumnView = memo(function ColumnView({
     setNewCardTitle('');
     setAddingCard(false);
   }
-
-  const showDropSlot = dropSlotAfterCardId !== undefined;
-  const visibleCards = draggedCardId ? cardIds.filter((id) => id !== draggedCardId) : cardIds;
-  const slotIndex = showDropSlot
-    ? computeDropSlotIndex(cardIds, draggedCardId, dropSlotAfterCardId)
-    : -1;
-
-  const remoteActor = remoteDrag ? membersById[remoteDrag.actorId] : undefined;
-  const showRemoteDrag = remoteDrag !== undefined && remoteDragCard !== undefined;
-  const remoteAnchorMatched =
-    showRemoteDrag &&
-    remoteDrag.afterCardId !== null &&
-    cardIds.includes(remoteDrag.afterCardId);
 
   return (
     <section
@@ -216,7 +619,13 @@ export const ColumnView = memo(function ColumnView({
                     <circle cx="7.5" cy="11.5" r="1.25" fill="currentColor" />
                   </svg>
                 </button>
-                <Popover triggerLabel="Options" triggerVariant="ghost" triggerSize="sm" align="end">
+                <Popover
+                  triggerLabel="Options"
+                  panelLabel={`Options for ${column.title}`}
+                  triggerVariant="ghost"
+                  triggerSize="sm"
+                  align="end"
+                >
                   {(close) => (
                     <div className="tandem-popover-menu">
                       <Button variant="ghost" size="sm" onClick={() => startRenaming(close)}>
@@ -241,86 +650,19 @@ export const ColumnView = memo(function ColumnView({
         )}
       </header>
 
-      <div className="tandem-column__body">
-        <SortableContext id={column.id} items={[...cardIds]} strategy={verticalListSortingStrategy}>
-          {cardIds.length === 0 ? (
-            <p className="tandem-column__empty">Nothing here. Drag a card in or add one.</p>
-          ) : (
-            <div className="tandem-column__cards">
-              {showDropSlot && slotIndex === 0 ? (
-                <div className="tandem-drop-slot" data-drop-slot="true" aria-hidden="true" />
-              ) : null}
-              {showRemoteDrag && remoteDrag.afterCardId === null ? (
-                <RemoteDragSlot
-                  actorName={remoteActor?.displayName ?? 'Teammate'}
-                  markerIndex={remoteActor?.markerIndex ?? 0}
-                  cardTitle={remoteDragCard.title}
-                />
-              ) : null}
-
-              {cardIds.map((cardId) => {
-                const visibleIdx = visibleCards.indexOf(cardId);
-                const renderSlotAfter =
-                  showDropSlot && visibleIdx !== -1 && slotIndex === visibleIdx + 1;
-                const renderRemoteAfter = showRemoteDrag && remoteDrag.afterCardId === cardId;
-                return (
-                  <Fragment key={cardId}>
-                    <CardItem
-                      store={store}
-                      cardId={cardId}
-                      canEdit={canEdit}
-                      disableDrag={disableCardDrag}
-                      membersById={membersById}
-                      onlineUserIds={onlineUserIds}
-                      onSelectCard={onSelectCard}
-                      onMoveCard={onMoveCard}
-                    />
-                    {renderSlotAfter ? (
-                      <div className="tandem-drop-slot" data-drop-slot="true" aria-hidden="true" />
-                    ) : null}
-                    {renderRemoteAfter ? (
-                      <RemoteDragSlot
-                        actorName={remoteActor?.displayName ?? 'Teammate'}
-                        markerIndex={remoteActor?.markerIndex ?? 0}
-                        cardTitle={remoteDragCard.title}
-                      />
-                    ) : null}
-                  </Fragment>
-                );
-              })}
-
-              {showRemoteDrag && remoteDrag.afterCardId !== null && !remoteAnchorMatched ? (
-                <RemoteDragSlot
-                  actorName={remoteActor?.displayName ?? 'Teammate'}
-                  markerIndex={remoteActor?.markerIndex ?? 0}
-                  cardTitle={remoteDragCard.title}
-                />
-              ) : null}
-            </div>
-          )}
-        </SortableContext>
-
-        <div
-          ref={setDropTailRef}
-          data-column-drop-tail={column.id}
-          className={
-            cardIds.length === 0
-              ? 'tandem-column__drop-tail tandem-column__drop-tail--empty'
-              : 'tandem-column__drop-tail'
-          }
-        >
-          {showDropSlot && cardIds.length === 0 ? (
-            <div className="tandem-drop-slot" data-drop-slot="true" aria-hidden="true" />
-          ) : null}
-          {showRemoteDrag && cardIds.length === 0 ? (
-            <RemoteDragSlot
-              actorName={remoteActor?.displayName ?? 'Teammate'}
-              markerIndex={remoteActor?.markerIndex ?? 0}
-              cardTitle={remoteDragCard.title}
-            />
-          ) : null}
-        </div>
-      </div>
+      <ColumnCardsBody
+        store={store}
+        columnId={column.id}
+        canEdit={canEdit}
+        membersById={membersById}
+        onlineUserIds={onlineUserIds}
+        dropSlotAfterCardId={dropSlotAfterCardId}
+        draggedCardId={draggedCardId}
+        disableCardDrag={disableCardDrag}
+        setDropBodyRef={setDropBodyRef}
+        onSelectCard={onSelectCard}
+        onMoveCard={onMoveCard}
+      />
 
       {canEdit ? (
         <footer className="tandem-column__footer">

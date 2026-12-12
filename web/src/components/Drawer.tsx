@@ -1,6 +1,9 @@
 import { useEffect, useId, useRef, type ReactNode } from 'react';
 import { Button } from './Button';
 
+const DRAWER_FOCUSABLE_SELECTOR =
+  'button:not(:disabled), [href], input:not(:disabled), select:not(:disabled), textarea:not(:disabled), [tabindex]:not([tabindex="-1"])';
+
 export interface DrawerProps {
   open: boolean;
   title: string;
@@ -10,6 +13,7 @@ export interface DrawerProps {
 
 export function Drawer({ open, title, onClose, children }: DrawerProps) {
   const titleId = useId();
+  const panelRef = useRef<HTMLElement>(null);
   const closeBtnRef = useRef<HTMLButtonElement>(null);
   const previousFocusRef = useRef<HTMLElement | null>(null);
 
@@ -25,6 +29,26 @@ export function Drawer({ open, title, onClose, children }: DrawerProps) {
       if (event.key === 'Escape') {
         event.stopPropagation();
         onClose();
+        return;
+      }
+      if (event.key === 'Tab' && panelRef.current) {
+        const focusables = Array.from(
+          panelRef.current.querySelectorAll<HTMLElement>(DRAWER_FOCUSABLE_SELECTOR)
+        );
+        if (focusables.length === 0) {
+          event.preventDefault();
+          return;
+        }
+        const first = focusables[0]!;
+        const last = focusables[focusables.length - 1]!;
+        const active = document.activeElement;
+        if (event.shiftKey && (active === first || !panelRef.current.contains(active))) {
+          event.preventDefault();
+          last.focus();
+        } else if (!event.shiftKey && (active === last || !panelRef.current.contains(active))) {
+          event.preventDefault();
+          first.focus();
+        }
       }
     };
     window.addEventListener('keydown', handleKeyDown);
@@ -48,6 +72,7 @@ export function Drawer({ open, title, onClose, children }: DrawerProps) {
       }}
     >
       <section
+        ref={panelRef}
         className="tandem-drawer-panel"
         role="dialog"
         aria-modal="true"

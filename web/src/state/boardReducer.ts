@@ -47,6 +47,7 @@ export interface RemoteMoveHighlight {
 
 export interface EphemeralPresenceState {
   membersByUserId: Record<string, MemberPresence>;
+  onlineUserSet: ReadonlySet<string>;
   editingUserByCardId: Record<string, string>;
   draggedByCardId: Record<string, string>;
   remoteDragByColumn: Record<string, RemoteColumnDrag>;
@@ -82,6 +83,7 @@ export const INITIAL_BOARD_STORE_STATE: BoardStoreState = {
   view: null,
   ephemeral: {
     membersByUserId: {},
+    onlineUserSet: new Set<string>(),
     editingUserByCardId: {},
     draggedByCardId: {},
     remoteDragByColumn: {}
@@ -237,18 +239,93 @@ function pruneBufferedBeforeSeq(
   return next;
 }
 
+function shallowRecordEqual(
+  a: Record<string, string>,
+  b: Record<string, string>
+): boolean {
+  const keysA = Object.keys(a);
+  const keysB = Object.keys(b);
+  if (keysA.length !== keysB.length) {
+    return false;
+  }
+  for (const key of keysA) {
+    if (a[key] !== b[key]) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function setsEqual(a: ReadonlySet<string>, b: ReadonlySet<string>): boolean {
+  if (a.size !== b.size) {
+    return false;
+  }
+  for (const value of a) {
+    if (!b.has(value)) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function remoteDragsEqual(
+  a: Record<string, RemoteColumnDrag>,
+  b: Record<string, RemoteColumnDrag>
+): boolean {
+  const keysA = Object.keys(a);
+  const keysB = Object.keys(b);
+  if (keysA.length !== keysB.length) {
+    return false;
+  }
+  for (const key of keysA) {
+    if (a[key] !== b[key]) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function sameMemberPresence(a: MemberPresence, b: MemberPresence): boolean {
+  if (a.online !== b.online || a.editingCardId !== b.editingCardId) {
+    return false;
+  }
+  if (a.drag === b.drag) {
+    return true;
+  }
+  if (!a.drag || !b.drag) {
+    return false;
+  }
+  return (
+    a.drag.cardId === b.drag.cardId &&
+    a.drag.columnId === b.drag.columnId &&
+    a.drag.afterCardId === b.drag.afterCardId
+  );
+}
+
 function deriveEphemeralMaps(
   members: readonly MemberPresence[],
   currentUserId: string | null,
   previous: EphemeralPresenceState
 ): EphemeralPresenceState {
   const membersByUserId: Record<string, MemberPresence> = {};
+  const nextOnlineSet = new Set<string>();
   const editingUserByCardId: Record<string, string> = {};
   const draggedByCardId: Record<string, string> = {};
   const remoteDragByColumn: Record<string, RemoteColumnDrag> = {};
 
+  let membersChanged = Object.keys(previous.membersByUserId).length !== members.length;
+
   for (const member of members) {
-    membersByUserId[member.userId] = member;
+    const prevMember = previous.membersByUserId[member.userId];
+    if (prevMember && sameMemberPresence(prevMember, member)) {
+      membersByUserId[member.userId] = prevMember;
+    } else {
+      membersChanged = true;
+      membersByUserId[member.userId] = member;
+    }
+    if (member.online) {
+      nextOnlineSet.add(member.userId);
+    }
     if (!member.online || (currentUserId !== null && member.userId === currentUserId)) {
       continue;
     }
@@ -275,12 +352,85 @@ function deriveEphemeralMaps(
     }
   }
 
+  const stableMembersByUserId = membersChanged ? membersByUserId : previous.membersByUserId;
+  const stableOnlineSet = setsEqual(nextOnlineSet, previous.onlineUserSet)
+    ? previous.onlineUserSet
+    : nextOnlineSet;
+  const stableEditing = shallowRecordEqual(editingUserByCardId, previous.editingUserByCardId)
+    ? previous.editingUserByCardId
+    : editingUserByCardId;
+  const stableDragged = shallowRecordEqual(draggedByCardId, previous.draggedByCardId)
+    ? previous.draggedByCardId
+    : draggedByCardId;
+  const stableRemoteDrags = remoteDragsEqual(remoteDragByColumn, previous.remoteDragByColumn)
+    ? previous.remoteDragByColumn
+    : remoteDragByColumn;
+
+  if (
+    stableMembersByUserId === previous.membersByUserId &&
+    stableOnlineSet === previous.onlineUserSet &&
+    stableEditing === previous.editingUserByCardId &&
+    stableDragged === previous.draggedByCardId &&
+    stableRemoteDrags === previous.remoteDragByColumn
+  ) {
+    return previous;
+  }
+
   return {
-    membersByUserId,
-    editingUserByCardId,
-    draggedByCardId,
-    remoteDragByColumn
+    membersByUserId: stableMembersByUserId,
+    onlineUserSet: stableOnlineSet,
+    editingUserByCardId: stableEditing,
+    draggedByCardId: stableDragged,
+    remoteDragByColumn: stableRemoteDrags
   };
+}
+
+function buildRemoteMoveAnnouncement(
+  view: BoardState | null,
+  confirmed: BoardState,
+  envelopes: readonly CommittedOpEnvelope[],
+  pendingBeforeIds: ReadonlySet<string>,
+  currentUserId: string | null
+): string | null {
+  if (!view) {
+    return null;
+  }
+  for (let i = envelopes.length - 1; i >= 0; i -= 1) {
+    const env = envelopes[i]!;
+    if (pendingBeforeIds.has(env.opId)) {
+      continue;
+    }
+    if (currentUserId !== null && env.actorId === currentUserId) {
+      continue;
+    }
+    if (env.op.type === 'card.move') {
+      const actor =
+        confirmed.members.find((member) => member.userId === env.actorId)?.displayName ??
+        'Teammate';
+      const movedCard = view.cardsById[env.op.cardId];
+      const destColumn = view.columnsById[env.op.toColumnId];
+      const destOrder = view.cardOrderByColumn[env.op.toColumnId] ?? [];
+      const idx = destOrder.indexOf(env.op.cardId);
+      const cardTitle = movedCard?.title ?? env.op.title;
+      const colTitle = destColumn?.title ?? env.op.toColumnTitle;
+      if (idx !== -1) {
+        return `${actor} moved ${cardTitle} to ${colTitle}, position ${idx + 1} of ${Math.max(1, destOrder.length)}.`;
+      }
+      return `${actor} moved ${cardTitle} to ${colTitle}.`;
+    }
+    if (env.op.type === 'column.move') {
+      const actor =
+        confirmed.members.find((member) => member.userId === env.actorId)?.displayName ??
+        'Teammate';
+      const movedCol = view.columnsById[env.op.columnId];
+      const idx = view.columnOrder.indexOf(env.op.columnId);
+      const colTitle = movedCol?.title ?? env.op.title;
+      if (idx !== -1) {
+        return `${actor} moved column ${colTitle} to position ${idx + 1} of ${Math.max(1, view.columnOrder.length)}.`;
+      }
+    }
+  }
+  return null;
 }
 
 function collectRemoteMoveHighlights(
@@ -520,11 +670,20 @@ export function boardReducer(
             flushed.confirmed.board.createdAt
           )
         : state.activityItems;
+      const pendingBeforeIds = new Set(state.pending.map((entry) => entry.opId));
+      const nextView = recomputeView(flushed.confirmed, flushed.pending);
       const localAcked = new Set<string>(hadPending ? [envelope.opId] : []);
       const remoteMoveHighlights = collectRemoteMoveHighlights(
         state.remoteMoveHighlights,
         appliedEnvelopes,
         localAcked,
+        state.currentUserId
+      );
+      const remoteAnnouncement = buildRemoteMoveAnnouncement(
+        nextView,
+        flushed.confirmed,
+        appliedEnvelopes,
+        pendingBeforeIds,
         state.currentUserId
       );
 
@@ -536,8 +695,9 @@ export function boardReducer(
         pending: flushed.pending,
         resyncing: remainingBufferCount > 0,
         needsHelloResync: remainingBufferCount > 0 ? state.needsHelloResync : false,
-        view: recomputeView(flushed.confirmed, flushed.pending),
+        view: nextView,
         remoteMoveHighlights,
+        ...(remoteAnnouncement !== null ? { lastAnnouncement: remoteAnnouncement } : {}),
         activityItems
       };
     }
@@ -639,9 +799,17 @@ export function boardReducer(
     }
 
     case 'RECEIVE_PRESENCE': {
+      const nextEphemeral = deriveEphemeralMaps(
+        action.members,
+        state.currentUserId,
+        state.ephemeral
+      );
+      if (nextEphemeral === state.ephemeral) {
+        return state;
+      }
       return {
         ...state,
-        ephemeral: deriveEphemeralMaps(action.members, state.currentUserId, state.ephemeral)
+        ephemeral: nextEphemeral
       };
     }
 

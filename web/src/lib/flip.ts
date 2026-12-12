@@ -10,6 +10,7 @@ export interface FlipDelta {
 
 export const FLIP_DURATION_MS = 180;
 export const FLIP_EASING = 'cubic-bezier(0.22, 1, 0.36, 1)';
+const MAX_FLIP_ELEMENTS = 40;
 
 export function prefersReducedMotion(): boolean {
   if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') {
@@ -29,13 +30,16 @@ export function hasSignificantDelta(delta: FlipDelta): boolean {
   return Math.abs(delta.dx) >= 1 || Math.abs(delta.dy) >= 1;
 }
 
-function measureRelativeCards(container: HTMLElement): Map<string, RelativeBox> {
+function measureRelativeCards(container: HTMLElement): Map<string, RelativeBox> | null {
+  const cardElements = container.querySelectorAll<HTMLElement>('[data-card-id]');
+  if (cardElements.length > MAX_FLIP_ELEMENTS) {
+    return null;
+  }
   const containerRect = container.getBoundingClientRect();
   const scrollLeft = container.scrollLeft;
   const scrollTop = container.scrollTop;
   const map = new Map<string, RelativeBox>();
 
-  const cardElements = container.querySelectorAll<HTMLElement>('[data-card-id]');
   for (const el of cardElements) {
     const cardId = el.dataset.cardId;
     if (!cardId) {
@@ -80,8 +84,11 @@ export class CardFlipController {
     }
 
     const afterMap = measureRelativeCards(this.container);
-    const animatedCardIds: string[] = [];
+    if (!afterMap) {
+      return [];
+    }
 
+    const targets: Array<{ cardId: string; el: HTMLElement; delta: FlipDelta }> = [];
     for (const [cardId, afterBox] of afterMap) {
       const beforeBox = beforeMap.get(cardId);
       if (!beforeBox) {
@@ -95,14 +102,24 @@ export class CardFlipController {
       if (!el) {
         continue;
       }
+      targets.push({ cardId, el, delta });
+    }
 
+    if (targets.length === 0) {
+      return [];
+    }
+
+    const animatedCardIds: string[] = [];
+    for (const { cardId, el, delta } of targets) {
       this.activeAnimations.get(el)?.();
       animatedCardIds.push(cardId);
-
       el.style.transition = 'none';
       el.style.transform = `translate3d(${delta.dx}px, ${delta.dy}px, 0)`;
-      el.getBoundingClientRect();
+    }
 
+    void this.container.offsetHeight;
+
+    for (const { el } of targets) {
       let cleaned = false;
       const cleanup = () => {
         if (cleaned) {

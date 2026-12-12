@@ -1,6 +1,11 @@
 import type { BoardState, CardState, ColumnState, CommittedOpEnvelope } from './messages.js';
 import type { ClientOp, CommittedOp } from './ops.js';
-import { computeInsertPosition, sortOrderedItems, type RebalancedPosition } from './ordering.js';
+import {
+  compareOrderedItems,
+  computeInsertPosition,
+  sortOrderedItems,
+  type RebalancedPosition
+} from './ordering.js';
 
 export interface OptimisticOpInput {
   actorId: string;
@@ -54,6 +59,30 @@ function computeColumnCardOrder(
 ): string[] {
   const columnCards = Object.values(cardsById).filter((card) => card.columnId === columnId);
   return sortOrderedItems(columnCards).map((card) => card.id);
+}
+
+function insertSortedCardId(
+  existingOrder: readonly string[],
+  cardsById: Record<string, CardState>,
+  targetCard: CardState
+): string[] {
+  const filtered = existingOrder.includes(targetCard.id)
+    ? existingOrder.filter((id) => id !== targetCard.id)
+    : existingOrder;
+  let low = 0;
+  let high = filtered.length;
+  while (low < high) {
+    const mid = (low + high) >> 1;
+    const midCard = cardsById[filtered[mid]!];
+    if (!midCard || compareOrderedItems(midCard, targetCard) <= 0) {
+      low = mid + 1;
+    } else {
+      high = mid;
+    }
+  }
+  const next = filtered.slice();
+  next.splice(low, 0, targetCard.id);
+  return next;
 }
 
 function applyResolvedOp(
@@ -150,30 +179,34 @@ function applyResolvedOp(
     }
 
     case 'card.create': {
+      const createdCard: CardState = {
+        id: op.cardId,
+        boardId: state.board.id,
+        columnId: op.columnId,
+        title: op.title,
+        description: op.description,
+        position: op.position,
+        descVersion: op.descVersion,
+        createdBy: actorId,
+        updatedBy: actorId,
+        createdAt: timestamp,
+        updatedAt: timestamp
+      };
       const nextCardsById: Record<string, CardState> = {
         ...state.cardsById,
-        [op.cardId]: {
-          id: op.cardId,
-          boardId: state.board.id,
-          columnId: op.columnId,
-          title: op.title,
-          description: op.description,
-          position: op.position,
-          descVersion: op.descVersion,
-          createdBy: actorId,
-          updatedBy: actorId,
-          createdAt: timestamp,
-          updatedAt: timestamp
-        }
+        [op.cardId]: createdCard
       };
       applyCardRebalance(nextCardsById, op.rebalanced);
+      const nextColOrder = op.rebalanced
+        ? computeColumnCardOrder(nextCardsById, op.columnId)
+        : insertSortedCardId(state.cardOrderByColumn[op.columnId] ?? [], nextCardsById, createdCard);
       return {
         ...state,
         board: nextBoard,
         cardsById: nextCardsById,
         cardOrderByColumn: {
           ...state.cardOrderByColumn,
-          [op.columnId]: computeColumnCardOrder(nextCardsById, op.columnId)
+          [op.columnId]: nextColOrder
         }
       };
     }
@@ -205,26 +238,43 @@ function applyResolvedOp(
       if (!existing) {
         return { ...state, board: nextBoard };
       }
+      const prevColumnId = existing.columnId;
+      const movedCard: CardState = {
+        ...existing,
+        columnId: op.toColumnId,
+        position: op.position,
+        updatedBy: actorId,
+        updatedAt: timestamp
+      };
       const nextCardsById: Record<string, CardState> = {
         ...state.cardsById,
-        [op.cardId]: {
-          ...existing,
-          columnId: op.toColumnId,
-          position: op.position,
-          updatedBy: actorId,
-          updatedAt: timestamp
-        }
+        [op.cardId]: movedCard
       };
       applyCardRebalance(nextCardsById, op.rebalanced);
 
       const nextCardOrderByColumn: Record<string, string[]> = {
-        ...state.cardOrderByColumn,
-        [op.toColumnId]: computeColumnCardOrder(nextCardsById, op.toColumnId)
+        ...state.cardOrderByColumn
       };
-      if (op.fromColumnId !== op.toColumnId) {
-        nextCardOrderByColumn[op.fromColumnId] = computeColumnCardOrder(
+      if (op.rebalanced) {
+        nextCardOrderByColumn[op.toColumnId] = computeColumnCardOrder(nextCardsById, op.toColumnId);
+        if (op.fromColumnId !== op.toColumnId) {
+          nextCardOrderByColumn[op.fromColumnId] = computeColumnCardOrder(
+            nextCardsById,
+            op.fromColumnId
+          );
+        }
+        if (prevColumnId !== op.fromColumnId && prevColumnId !== op.toColumnId) {
+          nextCardOrderByColumn[prevColumnId] = computeColumnCardOrder(nextCardsById, prevColumnId);
+        }
+      } else {
+        if (prevColumnId !== op.toColumnId) {
+          const prevOrder = state.cardOrderByColumn[prevColumnId] ?? [];
+          nextCardOrderByColumn[prevColumnId] = prevOrder.filter((id) => id !== op.cardId);
+        }
+        nextCardOrderByColumn[op.toColumnId] = insertSortedCardId(
+          state.cardOrderByColumn[op.toColumnId] ?? [],
           nextCardsById,
-          op.fromColumnId
+          movedCard
         );
       }
 

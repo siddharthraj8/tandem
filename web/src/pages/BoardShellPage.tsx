@@ -25,8 +25,11 @@ import {
   useBoardMembers,
   useBoardNotice,
   useBoardTitle,
-  useEphemeralMembers
+  useHasPresenceData,
+  useOnlineUserIds
 } from '../state/boardStore';
+
+const EMPTY_ONLINE_SET: ReadonlySet<string> = new Set<string>();
 
 export interface BoardShellPageProps {
   boardId: string;
@@ -47,7 +50,8 @@ export function BoardShellPage({
   const boardLoaded = useBoardLoaded(store);
   const boardTitle = useBoardTitle(store);
   const members = useBoardMembers(store);
-  const ephemeralMembers = useEphemeralMembers(store);
+  const storeOnlineUserIds = useOnlineUserIds(store);
+  const hasPresenceData = useHasPresenceData(store);
   const boardNotice = useBoardNotice(store);
 
   const [loading, setLoading] = useState(true);
@@ -152,22 +156,12 @@ export function BoardShellPage({
     return map;
   }, [members]);
 
-  const onlineUserIds = useMemo(() => {
-    const next = new Set<string>();
-    const entries = Object.values(ephemeralMembers);
-    if (entries.length === 0) {
-      if (connectionStatus === 'connected') {
-        next.add(session.user.id);
-      }
-      return next;
-    }
-    for (const entry of entries) {
-      if (entry.online) {
-        next.add(entry.userId);
-      }
-    }
-    return next;
-  }, [connectionStatus, ephemeralMembers, session.user.id]);
+  const selfOnlineSet = useMemo(() => new Set<string>([session.user.id]), [session.user.id]);
+  const onlineUserIds = hasPresenceData
+    ? storeOnlineUserIds
+    : connectionStatus === 'connected'
+      ? selfOnlineSet
+      : EMPTY_ONLINE_SET;
 
   const currentMember = membersById[session.user.id];
   const isOwner = currentMember?.role === 'owner';
@@ -513,7 +507,7 @@ export function BoardShellPage({
             Activity
           </Button>
 
-          <Popover triggerLabel="Menu">
+          <Popover triggerLabel="Menu" panelLabel="Board menu">
             {(close) => (
               <div className="tandem-popover-menu">
                 <Button
@@ -586,8 +580,8 @@ export function BoardShellPage({
       />
 
       <div className="tandem-board-workspace">
-        <BoardAnnouncer store={store} />
         <main className="tandem-board-canvas">
+          <BoardAnnouncer store={store} />
           {boardNotice ? (
             <div className="tandem-board-notice" role="alert">
               <span>{boardNotice.message}</span>

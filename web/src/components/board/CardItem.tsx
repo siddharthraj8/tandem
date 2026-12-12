@@ -2,8 +2,6 @@ import { useSortable } from '@dnd-kit/sortable';
 import type { BoardMemberState } from '@tandem/shared';
 import {
   memo,
-  useEffect,
-  useRef,
   useState,
   type CSSProperties,
   type KeyboardEvent,
@@ -57,36 +55,7 @@ export const CardItem = memo(function CardItem({
   const isRemoteDragged = useIsCardRemoteDragged(store, cardId);
   const remoteMoveHighlight = useCardRemoteMoveHighlight(store, cardId);
 
-  const [activeMoveHighlight, setActiveMoveHighlight] = useState<{
-    color: string;
-    seq: number;
-  } | null>(null);
-  const lastHighlightSeqRef = useRef<number | null>(null);
-
-  useEffect(() => {
-    if (!remoteMoveHighlight) {
-      return;
-    }
-    if (lastHighlightSeqRef.current === remoteMoveHighlight.seq) {
-      return;
-    }
-    lastHighlightSeqRef.current = remoteMoveHighlight.seq;
-    if (prefersReducedMotion()) {
-      setActiveMoveHighlight(null);
-      return;
-    }
-    const actor = membersById[remoteMoveHighlight.actorId];
-    const spec = getMarkerSpec(actor?.markerIndex ?? 0);
-    setActiveMoveHighlight({ color: spec.color, seq: remoteMoveHighlight.seq });
-    const timer = setTimeout(() => {
-      setActiveMoveHighlight((prev) =>
-        prev?.seq === remoteMoveHighlight.seq ? null : prev
-      );
-    }, 1250);
-    return () => {
-      clearTimeout(timer);
-    };
-  }, [remoteMoveHighlight, membersById]);
+  const [dismissedMoveSeq, setDismissedMoveSeq] = useState<number | null>(null);
 
   const { attributes, listeners, setNodeRef, setActivatorNodeRef, isDragging } = useSortable({
     id: cardId,
@@ -129,6 +98,14 @@ export const CardItem = memo(function CardItem({
         }
       : undefined;
 
+  const moveActor = remoteMoveHighlight ? membersById[remoteMoveHighlight.actorId] : undefined;
+  const moveStripeColor =
+    remoteMoveHighlight &&
+    dismissedMoveSeq !== remoteMoveHighlight.seq &&
+    !prefersReducedMotion()
+      ? getMarkerSpec(moveActor?.markerIndex ?? 0).color
+      : null;
+
   const classNames = ['tandem-card'];
   if (isDragging) {
     classNames.push('tandem-card--dragging');
@@ -163,12 +140,13 @@ export const CardItem = memo(function CardItem({
         />
       ) : null}
 
-      {activeMoveHighlight ? (
+      {moveStripeColor && remoteMoveHighlight ? (
         <span
-          key={activeMoveHighlight.seq}
+          key={remoteMoveHighlight.seq}
           className="tandem-card__move-stripe"
-          style={{ backgroundColor: activeMoveHighlight.color }}
+          style={{ backgroundColor: moveStripeColor }}
           data-remote-move-highlight="true"
+          onAnimationEnd={() => setDismissedMoveSeq(remoteMoveHighlight.seq)}
           aria-hidden="true"
         />
       ) : null}
@@ -185,7 +163,7 @@ export const CardItem = memo(function CardItem({
             showName
             size={12}
           />
-          <span>editing</span>
+          <span>{' '}editing</span>
         </div>
       ) : null}
 
@@ -243,6 +221,7 @@ export const CardItem = memo(function CardItem({
             <CardMovePopover
               store={store}
               cardId={card.id}
+              cardTitle={card.title}
               currentColumnId={card.columnId}
               onMoveCard={onMoveCard}
             />
@@ -258,16 +237,24 @@ const EMPTY_IDS: string[] = [];
 function CardMovePopover({
   store,
   cardId,
+  cardTitle,
   currentColumnId,
   onMoveCard
 }: {
   store: BoardStore;
   cardId: string;
+  cardTitle: string;
   currentColumnId: string;
   onMoveCard: (cardId: string, toColumnId: string, afterCardId: string | null) => void;
 }) {
   return (
-    <Popover triggerLabel="Move to" triggerVariant="ghost" triggerSize="sm" align="end">
+    <Popover
+      triggerLabel="Move to"
+      panelLabel={`Move ${cardTitle}`}
+      triggerVariant="ghost"
+      triggerSize="sm"
+      align="end"
+    >
       {(close) => (
         <CardMoveMenuContent
           store={store}

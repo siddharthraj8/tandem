@@ -206,6 +206,14 @@ export function useEphemeralMembers(store: BoardStore): Record<string, MemberPre
   return useBoardSelector(store, (state) => state.ephemeral.membersByUserId);
 }
 
+export function useOnlineUserIds(store: BoardStore): ReadonlySet<string> {
+  return useBoardSelector(store, (state) => state.ephemeral.onlineUserSet);
+}
+
+export function useHasPresenceData(store: BoardStore): boolean {
+  return useBoardSelector(store, (state) => Object.keys(state.ephemeral.membersByUserId).length > 0);
+}
+
 export function useBoardColumnOrder(store: BoardStore): readonly string[] {
   return useBoardSelector(store, (state) => state.view?.columnOrder ?? EMPTY_IDS);
 }

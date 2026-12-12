@@ -11,8 +11,12 @@ import {
 import { createPortal } from 'react-dom';
 import { Button, type ButtonProps } from './Button';
 
+const FOCUSABLE_SELECTOR =
+  'button:not(:disabled), [href], input:not(:disabled), select:not(:disabled), textarea:not(:disabled), [tabindex]:not([tabindex="-1"])';
+
 export interface PopoverProps {
   triggerLabel: string;
+  panelLabel?: string;
   triggerVariant?: ButtonProps['variant'];
   triggerSize?: ButtonProps['size'];
   align?: 'start' | 'end';
@@ -21,6 +25,7 @@ export interface PopoverProps {
 
 export function Popover({
   triggerLabel,
+  panelLabel,
   triggerVariant = 'secondary',
   triggerSize = 'sm',
   align = 'end',
@@ -74,6 +79,11 @@ export function Popover({
       return;
     }
 
+    const focusRaf = requestAnimationFrame(() => {
+      const focusables = surfaceRef.current?.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR);
+      focusables?.[0]?.focus();
+    });
+
     const handlePointerDown = (event: PointerEvent) => {
       const target = event.target as Node;
       const inAnchor = containerRef.current?.contains(target) ?? false;
@@ -85,8 +95,30 @@ export function Popover({
 
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
+        event.preventDefault();
+        event.stopPropagation();
         setOpen(false);
         triggerRef.current?.focus();
+        return;
+      }
+      if (event.key === 'Tab' && surfaceRef.current) {
+        const focusables = Array.from(
+          surfaceRef.current.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR)
+        );
+        if (focusables.length === 0) {
+          event.preventDefault();
+          return;
+        }
+        const first = focusables[0]!;
+        const last = focusables[focusables.length - 1]!;
+        const active = document.activeElement;
+        if (event.shiftKey && (active === first || !surfaceRef.current.contains(active))) {
+          event.preventDefault();
+          last.focus();
+        } else if (!event.shiftKey && (active === last || !surfaceRef.current.contains(active))) {
+          event.preventDefault();
+          first.focus();
+        }
       }
     };
 
@@ -99,6 +131,7 @@ export function Popover({
     window.addEventListener('resize', handleReposition);
     window.addEventListener('scroll', handleReposition, true);
     return () => {
+      cancelAnimationFrame(focusRaf);
       window.removeEventListener('pointerdown', handlePointerDown, true);
       window.removeEventListener('keydown', handleKeyDown);
       window.removeEventListener('resize', handleReposition);
@@ -111,6 +144,7 @@ export function Popover({
       ref={surfaceRef}
       id={panelId}
       role="dialog"
+      aria-label={panelLabel ?? triggerLabel}
       style={portalStyle ?? undefined}
       className={`tandem-popover-surface tandem-popover-surface--${align}`}
       data-no-dnd="true"

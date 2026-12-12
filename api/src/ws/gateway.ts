@@ -42,6 +42,7 @@ export interface CreateWsGatewayOptions {
     session: RoomSession,
     message: Extract<ClientMessage, { type: 'presence' }>
   ) => void;
+  onSessionJoin?: (session: RoomSession, boardId: string) => void;
   onSessionLeave?: (session: RoomSession, boardId: string) => void;
 }
 
@@ -264,6 +265,7 @@ export function createWsGateway(options: CreateWsGatewayOptions): WsGateway {
 
       rooms.finishHello(msg.boardId, session, catchup.seq);
       presence.joinSession(msg.boardId, session);
+      options.onSessionJoin?.(session, msg.boardId);
     } catch (err) {
       rooms.leave(session);
       throw err;

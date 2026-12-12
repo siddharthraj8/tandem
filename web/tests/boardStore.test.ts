@@ -2,6 +2,7 @@ import type { ActivityItem, BoardState, ClientMessage, CommittedOpEnvelope } fro
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
+import { MemberMarker } from '../src/components/MemberMarker';
 import { BoardAnnouncer } from '../src/components/board/BoardAnnouncer';
 import { formatActivityText } from '../src/lib/activityFormat';
 import { boardReducer, INITIAL_BOARD_STORE_STATE } from '../src/state/boardReducer';
@@ -392,5 +393,144 @@ describe('boardReducer and BoardStore', () => {
       }
     });
     expect(state.view?.members.find((m) => m.userId === thirdUserId)).toBeUndefined();
+  });
+
+  it('tracks remote editing, remote drag column references, move highlights, and MemberMarker states', () => {
+    const store = new BoardStore();
+    store.attachSender(() => true);
+    store.dispatch({
+      type: 'INIT_SNAPSHOT',
+      state: makeSeedBoardState(),
+      seq: 2,
+      currentUserId: SID_ID
+    });
+
+    store.handleServerMessage({
+      type: 'presence',
+      members: [
+        {
+          userId: SID_ID,
+          online: true,
+          editingCardId: CARD_2,
+          drag: { cardId: CARD_2, columnId: COL_1, afterCardId: null }
+        },
+        {
+          userId: MAYA_ID,
+          online: true,
+          editingCardId: CARD_1,
+          drag: { cardId: CARD_1, columnId: COL_2, afterCardId: null }
+        }
+      ]
+    });
+
+    let snap = store.getSnapshot();
+    expect(snap.ephemeral.editingUserByCardId[CARD_1]).toBe(MAYA_ID);
+    expect(snap.ephemeral.editingUserByCardId[CARD_2]).toBeUndefined();
+    expect(snap.ephemeral.draggedByCardId[CARD_1]).toBe(MAYA_ID);
+    expect(snap.ephemeral.draggedByCardId[CARD_2]).toBeUndefined();
+
+    const col2DragRef = snap.ephemeral.remoteDragByColumn[COL_2];
+    expect(col2DragRef).toEqual({ actorId: MAYA_ID, cardId: CARD_1, afterCardId: null });
+    expect(snap.ephemeral.remoteDragByColumn[COL_3]).toBeUndefined();
+
+    store.handleServerMessage({
+      type: 'presence',
+      members: [
+        {
+          userId: MAYA_ID,
+          online: true,
+          editingCardId: null,
+          drag: { cardId: CARD_1, columnId: COL_2, afterCardId: null }
+        }
+      ]
+    });
+    snap = store.getSnapshot();
+    expect(snap.ephemeral.editingUserByCardId[CARD_1]).toBeUndefined();
+    expect(snap.ephemeral.remoteDragByColumn[COL_2]).toBe(col2DragRef);
+
+    store.handleServerMessage({
+      type: 'presence',
+      members: [{ userId: MAYA_ID, online: false, editingCardId: null, drag: null }]
+    });
+    snap = store.getSnapshot();
+    expect(snap.ephemeral.draggedByCardId[CARD_1]).toBeUndefined();
+    expect(snap.ephemeral.remoteDragByColumn[COL_2]).toBeUndefined();
+
+    store.handleServerMessage({
+      type: 'op',
+      seq: 3,
+      opId: 'ffffffff-1111-4111-8111-fffffffffff1',
+      actorId: MAYA_ID,
+      createdAt: T1,
+      op: {
+        type: 'card.move',
+        cardId: CARD_1,
+        title: 'Draft pricing page',
+        fromColumnId: COL_1,
+        fromColumnTitle: 'To do',
+        toColumnId: COL_2,
+        toColumnTitle: 'In progress',
+        afterCardId: null,
+        position: 'a0'
+      }
+    });
+    expect(store.getSnapshot().remoteMoveHighlights[CARD_1]).toEqual({
+      actorId: MAYA_ID,
+      seq: 3
+    });
+
+    const localMoveOpId = 'ffffffff-1111-4111-8111-fffffffffff2';
+    store.submitOp(
+      SID_ID,
+      {
+        type: 'card.move',
+        cardId: CARD_2,
+        toColumnId: COL_3,
+        afterCardId: null,
+        title: 'Fix Safari redirect'
+      },
+      localMoveOpId
+    );
+    store.handleServerMessage({
+      type: 'op',
+      seq: 4,
+      opId: localMoveOpId,
+      actorId: SID_ID,
+      createdAt: T1,
+      op: {
+        type: 'card.move',
+        cardId: CARD_2,
+        title: 'Fix Safari redirect',
+        fromColumnId: COL_1,
+        fromColumnTitle: 'To do',
+        toColumnId: COL_3,
+        toColumnTitle: 'Review',
+        afterCardId: null,
+        position: 'Zz'
+      }
+    });
+    expect(store.getSnapshot().remoteMoveHighlights[CARD_2]).toBeUndefined();
+
+    const solidBotHtml = renderToStaticMarkup(
+      createElement(MemberMarker, {
+        markerIndex: 1,
+        online: true,
+        name: 'Maya (bot)',
+        showName: true
+      })
+    );
+    expect(solidBotHtml).toContain('Maya (bot)');
+    expect(solidBotHtml).toContain('fill="#E3A008"');
+
+    const offlineHtml = renderToStaticMarkup(
+      createElement(MemberMarker, {
+        markerIndex: 1,
+        online: false,
+        name: 'Maya (bot)'
+      })
+    );
+    expect(offlineHtml).toContain('fill="var(--bg-sheet)"');
+    expect(offlineHtml).toContain('stroke="#E3A008"');
+    expect(offlineHtml).toContain('Maya (bot) (offline)');
   });
 });

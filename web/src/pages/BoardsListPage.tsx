@@ -7,6 +7,7 @@ import {
   acceptBoardInvite,
   ApiRequestError,
   createBoard,
+  createDemoBoard,
   fetchBoards
 } from '../net/apiClient';
 
@@ -45,6 +46,24 @@ export function BoardsListPage({
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
   const [joining, setJoining] = useState(false);
+  const [startingDemo, setStartingDemo] = useState(false);
+
+  async function handleTryDemo() {
+    setErrorMessage(null);
+    setStartingDemo(true);
+    try {
+      const board = await createDemoBoard(session.token);
+      onOpenBoard(board.id);
+    } catch (err) {
+      if (err instanceof ApiRequestError && err.status === 401) {
+        onUnauthorized();
+        return;
+      }
+      setErrorMessage(err instanceof Error ? err.message : 'Could not start demo board.');
+    } finally {
+      setStartingDemo(false);
+    }
+  }
 
   useEffect(() => {
     let active = true;
@@ -139,13 +158,18 @@ export function BoardsListPage({
         <section className="tandem-boards-header">
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
             <h1 className="tandem-boards-heading">Boards</h1>
-            <Button
-              variant="secondary"
-              size="sm"
-              onClick={() => setShowJoinForm((prev) => !prev)}
-            >
-              {showJoinForm ? 'Hide invite form' : 'Join with invite'}
-            </Button>
+            <div className="tandem-inline-actions">
+              <Button variant="secondary" size="sm" disabled={startingDemo} onClick={handleTryDemo}>
+                {startingDemo ? 'Starting demo...' : 'Try the demo'}
+              </Button>
+              <Button
+                variant="secondary"
+                size="sm"
+                onClick={() => setShowJoinForm((prev) => !prev)}
+              >
+                {showJoinForm ? 'Hide invite form' : 'Join with invite'}
+              </Button>
+            </div>
           </div>
 
           <form className="tandem-create-board-form" onSubmit={handleCreateBoard}>

@@ -35,6 +35,7 @@ import {
   type FormEvent
 } from 'react';
 import {
+  getCardCurrentAfterId,
   hasCardPositionChanged,
   makeColumnSortId,
   parseColumnDropId,
@@ -58,6 +59,7 @@ export interface BoardCanvasProps {
   onSelectCard: (cardId: string) => void;
   onMoveCard: (cardId: string, toColumnId: string, afterCardId: string | null) => void;
   onMoveColumn: (columnId: string, afterColumnId: string | null) => void;
+  onDragPresenceChange?: (drag: DragPresence | null) => void;
   onCreateColumn: (title: string) => void;
   onRenameColumn: (columnId: string, title: string) => void;
   onDeleteColumn: (columnId: string, title: string) => void;
@@ -85,6 +87,7 @@ export const BoardCanvas = memo(function BoardCanvas({
   onSelectCard,
   onMoveCard,
   onMoveColumn,
+  onDragPresenceChange,
   onCreateColumn,
   onRenameColumn,
   onDeleteColumn,
@@ -100,6 +103,71 @@ export const BoardCanvas = memo(function BoardCanvas({
   const dragInputModeRef = useRef<'pointer' | 'keyboard'>('pointer');
   const columnsContainerRef = useRef<HTMLDivElement | null>(null);
   const flipController = useMemo(() => new CardFlipController(), []);
+  const lastDragPresenceRef = useRef<DragPresence | null>(null);
+  const lastDragEmitAtRef = useRef(0);
+  const dragPresenceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const emitDragPresence = useCallback(
+    (next: DragPresence | null, immediate = false) => {
+      if (!onDragPresenceChange) {
+        return;
+      }
+      if (next === null) {
+        if (dragPresenceTimerRef.current !== null) {
+          clearTimeout(dragPresenceTimerRef.current);
+          dragPresenceTimerRef.current = null;
+        }
+        if (lastDragPresenceRef.current !== null) {
+          lastDragPresenceRef.current = null;
+          onDragPresenceChange(null);
+        }
+        return;
+      }
+
+      const prev = lastDragPresenceRef.current;
+      if (
+        prev &&
+        prev.cardId === next.cardId &&
+        prev.columnId === next.columnId &&
+        prev.afterCardId === next.afterCardId
+      ) {
+        return;
+      }
+
+      const nowMs = Date.now();
+      const elapsed = nowMs - lastDragEmitAtRef.current;
+      if (immediate || elapsed >= 65) {
+        if (dragPresenceTimerRef.current !== null) {
+          clearTimeout(dragPresenceTimerRef.current);
+          dragPresenceTimerRef.current = null;
+        }
+        lastDragPresenceRef.current = next;
+        lastDragEmitAtRef.current = nowMs;
+        onDragPresenceChange(next);
+        return;
+      }
+
+      lastDragPresenceRef.current = next;
+      if (dragPresenceTimerRef.current === null) {
+        dragPresenceTimerRef.current = setTimeout(() => {
+          dragPresenceTimerRef.current = null;
+          if (lastDragPresenceRef.current) {
+            lastDragEmitAtRef.current = Date.now();
+            onDragPresenceChange(lastDragPresenceRef.current);
+          }
+        }, 65 - elapsed);
+      }
+    },
+    [onDragPresenceChange]
+  );
+
+  useEffect(() => {
+    return () => {
+      if (dragPresenceTimerRef.current !== null) {
+        clearTimeout(dragPresenceTimerRef.current);
+      }
+    };
+  }, []);
 
   useEffect(() => {
     flipController.setContainer(columnsContainerRef.current);
@@ -229,20 +297,37 @@ export const BoardCanvas = memo(function BoardCanvas({
     [store]
   );
 
-  const handleDragStart = useCallback((event: DragStartEvent) => {
-    const kind = event.active.data.current?.kind;
-    if (kind === 'column-sort') {
-      const colId = parseColumnSortId(String(event.active.id));
-      setActiveColumnId(colId);
-      setActiveCardId(null);
+  const handleDragStart = useCallback(
+    (event: DragStartEvent) => {
+      const kind = event.active.data.current?.kind;
+      if (kind === 'column-sort') {
+        const colId = parseColumnSortId(String(event.active.id));
+        setActiveColumnId(colId);
+        setActiveCardId(null);
+        setDropTarget(null);
+        return;
+      }
+      const cardId = String(event.active.id);
+      setActiveCardId(cardId);
+      setActiveColumnId(null);
       setDropTarget(null);
-      return;
-    }
-    const cardId = String(event.active.id);
-    setActiveCardId(cardId);
-    setActiveColumnId(null);
-    setDropTarget(null);
-  }, []);
+      const view = store.getSnapshot().view;
+      if (view) {
+        const current = getCardCurrentAfterId(view, cardId);
+        if (current) {
+          emitDragPresence(
+            {
+              cardId,
+              columnId: current.columnId,
+              afterCardId: current.afterCardId
+            },
+            true
+          );
+        }
+      }
+    },
+    [emitDragPresence, store]
+  );
 
   const updateDropTarget = useCallback(
     (event: DragOverEvent | DragMoveEvent) => {
@@ -250,6 +335,9 @@ export const BoardCanvas = memo(function BoardCanvas({
         return;
       }
       const next = resolveDropFromEvent(event);
+      if (next) {
+        emitDragPresence(next);
+      }
       setDropTarget((prev) => {
         if (
           prev?.cardId === next?.cardId &&
@@ -261,7 +349,7 @@ export const BoardCanvas = memo(function BoardCanvas({
         return next;
       });
     },
-    [resolveDropFromEvent]
+    [emitDragPresence, resolveDropFromEvent]
   );
 
   const handleDragEnd = useCallback(
@@ -286,18 +374,20 @@ export const BoardCanvas = memo(function BoardCanvas({
       const resolved = resolveDropFromEvent(event);
       setActiveCardId(null);
       setDropTarget(null);
+      emitDragPresence(null, true);
       if (view && resolved && hasCardPositionChanged(view, resolved)) {
         handleMoveCardWithFlip(resolved.cardId, resolved.columnId, resolved.afterCardId);
       }
     },
-    [flipController, handleMoveCardWithFlip, onMoveColumn, resolveDropFromEvent, store]
+    [emitDragPresence, flipController, handleMoveCardWithFlip, onMoveColumn, resolveDropFromEvent, store]
   );
 
   const handleDragCancel = useCallback(() => {
     setActiveCardId(null);
     setActiveColumnId(null);
     setDropTarget(null);
-  }, []);
+    emitDragPresence(null, true);
+  }, [emitDragPresence]);
 
   const dndAnnouncements: Announcements = useMemo(
     () => ({

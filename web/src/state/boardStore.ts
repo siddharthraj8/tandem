@@ -15,7 +15,9 @@ import {
   type BoardNotice,
   type BoardStoreAction,
   type BoardStoreState,
-  type DescriptionConflict
+  type DescriptionConflict,
+  type RemoteColumnDrag,
+  type RemoteMoveHighlight
 } from './boardReducer';
 
 const EMPTY_IDS: string[] = [];
@@ -242,4 +244,26 @@ export function useActivityNextBeforeSeq(store: BoardStore): number | null {
 
 export function useActivityLoaded(store: BoardStore): boolean {
   return useBoardSelector(store, (state) => state.activityLoaded);
+}
+
+export function useCardRemoteEditingUserId(store: BoardStore, cardId: string): string | null {
+  return useBoardSelector(store, (state) => state.ephemeral.editingUserByCardId[cardId] ?? null);
+}
+
+export function useIsCardRemoteDragged(store: BoardStore, cardId: string): boolean {
+  return useBoardSelector(store, (state) => state.ephemeral.draggedByCardId[cardId] !== undefined);
+}
+
+export function useColumnRemoteDrag(
+  store: BoardStore,
+  columnId: string
+): RemoteColumnDrag | undefined {
+  return useBoardSelector(store, (state) => state.ephemeral.remoteDragByColumn[columnId]);
+}
+
+export function useCardRemoteMoveHighlight(
+  store: BoardStore,
+  cardId: string
+): RemoteMoveHighlight | undefined {
+  return useBoardSelector(store, (state) => state.remoteMoveHighlights[cardId]);
 }

@@ -53,6 +53,16 @@ export function App() {
     [navigate, pendingRedirect]
   );
 
+  const handleDemoStarted = useCallback(
+    (nextSession: AuthResponse, boardId: string) => {
+      saveStoredSession(nextSession);
+      setSession(nextSession);
+      setPendingRedirect(null);
+      navigate(`/boards/${boardId}`, true);
+    },
+    [navigate]
+  );
+
   const handleSignOut = useCallback(() => {
     clearStoredSession();
     setSession(null);
@@ -99,6 +109,7 @@ export function App() {
       return (
         <RegisterPage
           onSuccess={handleAuthSuccess}
+          onDemoStarted={handleDemoStarted}
           onSwitchToLogin={() => navigate('/login')}
         />
       );
@@ -106,6 +117,7 @@ export function App() {
     return (
       <SignInPage
         onSuccess={handleAuthSuccess}
+        onDemoStarted={handleDemoStarted}
         onSwitchToRegister={() => navigate('/register')}
       />
     );

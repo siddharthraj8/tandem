@@ -1,4 +1,4 @@
-import type { AuthResponse, BoardMemberState, InviteRole } from '@tandem/shared';
+import type { AuthResponse, BoardMemberState, DragPresence, InviteRole } from '@tandem/shared';
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { ActivityRail } from '../components/board/ActivityRail';
 import { BoardAnnouncer } from '../components/board/BoardAnnouncer';
@@ -85,7 +85,8 @@ export function BoardShellPage({
         store.dispatch({
           type: 'INIT_SNAPSHOT',
           state: snapshot.state,
-          seq: snapshot.seq
+          seq: snapshot.seq,
+          currentUserId: session.user.id
         });
         store.dispatch({
           type: 'SET_ACTIVITY_PAGE',
@@ -155,7 +156,9 @@ export function BoardShellPage({
     const next = new Set<string>();
     const entries = Object.values(ephemeralMembers);
     if (entries.length === 0) {
-      next.add(session.user.id);
+      if (connectionStatus === 'connected') {
+        next.add(session.user.id);
+      }
       return next;
     }
     for (const entry of entries) {
@@ -164,12 +167,35 @@ export function BoardShellPage({
       }
     }
     return next;
-  }, [ephemeralMembers, session.user.id]);
+  }, [connectionStatus, ephemeralMembers, session.user.id]);
 
   const currentMember = membersById[session.user.id];
   const isOwner = currentMember?.role === 'owner';
   const isViewer = currentMember?.role === 'viewer';
   const canEdit = currentMember !== undefined && !isViewer;
+
+  useEffect(() => {
+    if (connectionStatus !== 'connected' || !canEdit) {
+      return;
+    }
+    wsClientRef.current?.send({
+      type: 'presence',
+      editingCardId: selectedCardId
+    });
+  }, [canEdit, connectionStatus, selectedCardId]);
+
+  const handleDragPresenceChange = useCallback(
+    (drag: DragPresence | null) => {
+      if (!canEdit) {
+        return;
+      }
+      wsClientRef.current?.send({
+        type: 'presence',
+        drag
+      });
+    },
+    [canEdit]
+  );
 
   const handleSelectCard = useCallback((cardId: string) => {
     setSelectedCardId(cardId);
@@ -440,15 +466,31 @@ export function BoardShellPage({
 
         <div className="tandem-topbar__right">
           <div className="tandem-marker-cluster" aria-label="Board members">
-            {members.map((member) => (
-              <MemberMarker
-                key={member.userId}
-                markerIndex={member.markerIndex}
-                online={onlineUserIds.has(member.userId)}
-                name={member.displayName}
-                size={16}
-              />
-            ))}
+            {members.map((member) => {
+              const isOnline = onlineUserIds.has(member.userId);
+              const isBot = member.displayName.includes('(bot)');
+              return isBot ? (
+                <span key={member.userId} className="tandem-bot-chip">
+                  <MemberMarker
+                    markerIndex={member.markerIndex}
+                    online={isOnline}
+                    name={member.displayName}
+                    size={16}
+                  />
+                  <span className="tandem-desktop-only tandem-bot-chip__label">
+                    {member.displayName}
+                  </span>
+                </span>
+              ) : (
+                <MemberMarker
+                  key={member.userId}
+                  markerIndex={member.markerIndex}
+                  online={isOnline}
+                  name={member.displayName}
+                  size={16}
+                />
+              );
+            })}
           </div>
 
           {isOwner ? (
@@ -573,6 +615,7 @@ export function BoardShellPage({
             onSelectCard={handleSelectCard}
             onMoveCard={handleMoveCard}
             onMoveColumn={handleMoveColumn}
+            onDragPresenceChange={handleDragPresenceChange}
             onCreateColumn={handleCreateColumn}
             onRenameColumn={handleRenameColumn}
             onDeleteColumn={handleDeleteColumn}

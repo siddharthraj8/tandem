@@ -1,7 +1,25 @@
 import { useSortable } from '@dnd-kit/sortable';
 import type { BoardMemberState } from '@tandem/shared';
-import { memo, type KeyboardEvent, type MouseEvent, type TouchEvent } from 'react';
-import { useBoardSelector, useCard, type BoardStore } from '../../state/boardStore';
+import {
+  memo,
+  useEffect,
+  useRef,
+  useState,
+  type CSSProperties,
+  type KeyboardEvent,
+  type MouseEvent,
+  type TouchEvent
+} from 'react';
+import { getMarkerSpec } from '../../design/markers';
+import { prefersReducedMotion } from '../../lib/flip';
+import {
+  useBoardSelector,
+  useCard,
+  useCardRemoteEditingUserId,
+  useCardRemoteMoveHighlight,
+  useIsCardRemoteDragged,
+  type BoardStore
+} from '../../state/boardStore';
 import { Button } from '../Button';
 import { MemberMarker } from '../MemberMarker';
 import { Popover } from '../Popover';
@@ -35,6 +53,41 @@ export const CardItem = memo(function CardItem({
   onMoveCard
 }: CardItemProps) {
   const card = useCard(store, cardId);
+  const remoteEditingUserId = useCardRemoteEditingUserId(store, cardId);
+  const isRemoteDragged = useIsCardRemoteDragged(store, cardId);
+  const remoteMoveHighlight = useCardRemoteMoveHighlight(store, cardId);
+
+  const [activeMoveHighlight, setActiveMoveHighlight] = useState<{
+    color: string;
+    seq: number;
+  } | null>(null);
+  const lastHighlightSeqRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    if (!remoteMoveHighlight) {
+      return;
+    }
+    if (lastHighlightSeqRef.current === remoteMoveHighlight.seq) {
+      return;
+    }
+    lastHighlightSeqRef.current = remoteMoveHighlight.seq;
+    if (prefersReducedMotion()) {
+      setActiveMoveHighlight(null);
+      return;
+    }
+    const actor = membersById[remoteMoveHighlight.actorId];
+    const spec = getMarkerSpec(actor?.markerIndex ?? 0);
+    setActiveMoveHighlight({ color: spec.color, seq: remoteMoveHighlight.seq });
+    const timer = setTimeout(() => {
+      setActiveMoveHighlight((prev) =>
+        prev?.seq === remoteMoveHighlight.seq ? null : prev
+      );
+    }, 1250);
+    return () => {
+      clearTimeout(timer);
+    };
+  }, [remoteMoveHighlight, membersById]);
+
   const { attributes, listeners, setNodeRef, setActivatorNodeRef, isDragging } = useSortable({
     id: cardId,
     data: {
@@ -53,6 +106,9 @@ export const CardItem = memo(function CardItem({
   const actorName = lastActor?.displayName ?? 'Member';
   const markerIndex = lastActor?.markerIndex ?? 0;
   const preview = card.description.trim();
+
+  const editingActor = remoteEditingUserId ? membersById[remoteEditingUserId] : undefined;
+  const editingSpec = editingActor ? getMarkerSpec(editingActor.markerIndex) : null;
 
   const handleSurfaceMouseDown =
     canEdit && !disableDrag && listeners?.onMouseDown
@@ -73,14 +129,66 @@ export const CardItem = memo(function CardItem({
         }
       : undefined;
 
+  const classNames = ['tandem-card'];
+  if (isDragging) {
+    classNames.push('tandem-card--dragging');
+  }
+  if (isRemoteDragged) {
+    classNames.push('tandem-card--remote-dragging');
+  }
+  if (editingSpec) {
+    classNames.push('tandem-card--remote-editing');
+  }
+
+  const cardStyle = editingSpec
+    ? ({ '--remote-edit-color': editingSpec.color } as CSSProperties)
+    : undefined;
+
   return (
     <article
       ref={setNodeRef}
-      className={isDragging ? 'tandem-card tandem-card--dragging' : 'tandem-card'}
+      className={classNames.join(' ')}
+      style={cardStyle}
       data-card-id={card.id}
+      data-remote-editing={editingActor ? editingActor.displayName : undefined}
+      data-remote-dragged={isRemoteDragged ? 'true' : undefined}
       onMouseDown={handleSurfaceMouseDown}
       onTouchStart={handleSurfaceTouchStart}
     >
+      {editingSpec ? (
+        <span
+          className="tandem-card__edit-notch"
+          style={{ backgroundColor: editingSpec.color }}
+          aria-hidden="true"
+        />
+      ) : null}
+
+      {activeMoveHighlight ? (
+        <span
+          key={activeMoveHighlight.seq}
+          className="tandem-card__move-stripe"
+          style={{ backgroundColor: activeMoveHighlight.color }}
+          data-remote-move-highlight="true"
+          aria-hidden="true"
+        />
+      ) : null}
+
+      {editingActor && editingSpec ? (
+        <div
+          className="tandem-card__editing-flag"
+          style={{ borderColor: editingSpec.color }}
+        >
+          <MemberMarker
+            markerIndex={editingSpec.index}
+            online
+            name={editingActor.displayName}
+            showName
+            size={12}
+          />
+          <span>editing</span>
+        </div>
+      ) : null}
+
       <div className="tandem-card__top">
         <button
           type="button"
@@ -145,6 +253,8 @@ export const CardItem = memo(function CardItem({
   );
 });
 
+const EMPTY_IDS: string[] = [];
+
 function CardMovePopover({
   store,
   cardId,
@@ -173,8 +283,6 @@ function CardMovePopover({
   );
 }
 
-const EMPTY_IDS: string[] = [];
-
 function CardMoveMenuContent({
   store,
   cardId,
@@ -190,7 +298,7 @@ function CardMoveMenuContent({
   const columnsById = useBoardSelector(store, (state) => state.view?.columnsById);
   const cardOrderByColumn = useBoardSelector(store, (state) => state.view?.cardOrderByColumn);
 
-  const sameColumnIds = cardOrderByColumn?.[currentColumnId] ?? [];
+  const sameColumnIds = cardOrderByColumn?.[currentColumnId] ?? EMPTY_IDS;
   const currentIndex = sameColumnIds.indexOf(cardId);
   const canMoveUp = currentIndex > 0;
   const canMoveDown = currentIndex !== -1 && currentIndex < sameColumnIds.length - 1;
@@ -237,7 +345,7 @@ function CardMoveMenuContent({
               if (!col) {
                 return null;
               }
-              const colCards = cardOrderByColumn?.[colId] ?? [];
+              const colCards = cardOrderByColumn?.[colId] ?? EMPTY_IDS;
               const afterCardId = colCards.length > 0 ? (colCards[colCards.length - 1] ?? null) : null;
               return (
                 <Button

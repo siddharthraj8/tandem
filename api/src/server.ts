@@ -5,6 +5,7 @@ import { loadEnv } from './config/env.js';
 import { createDbClient } from './db/client.js';
 import { createLogger } from './lib/logger.js';
 import { createWsTicketStore } from './services/auth/wsTickets.js';
+import { DemoBotManager } from './services/demo/demoBot.js';
 import { createWsGateway, type WsGateway } from './ws/gateway.js';
 
 const env = loadEnv();
@@ -13,6 +14,7 @@ const sql = createDbClient(env.DATABASE_URL);
 const wsTicketStore = createWsTicketStore();
 
 const gatewayRef: { current: WsGateway | null } = { current: null };
+const botRef: { current: DemoBotManager | null } = { current: null };
 
 const app = createApp({
   sql,
@@ -37,9 +39,21 @@ const wsGateway = createWsGateway({
   server,
   sql,
   wsTicketStore,
-  logger
+  logger,
+  onSessionJoin: (session, boardId) => {
+    void botRef.current?.handleHumanJoin(session, boardId);
+  },
+  onSessionLeave: (session, boardId) => {
+    botRef.current?.handleHumanLeave(session, boardId);
+  }
 });
 gatewayRef.current = wsGateway;
+botRef.current = new DemoBotManager({
+  sql,
+  rooms: wsGateway.rooms,
+  presence: wsGateway.presence,
+  logger
+});
 
 server.listen(env.PORT, () => {
   logger.info('api_listening', {
@@ -57,6 +71,7 @@ async function shutdown(signal: string): Promise<void> {
   shuttingDown = true;
   logger.info('api_shutting_down', { signal });
 
+  botRef.current?.close();
   await wsGateway.close();
   await new Promise<void>((resolve) => {
     server.close(() => resolve());

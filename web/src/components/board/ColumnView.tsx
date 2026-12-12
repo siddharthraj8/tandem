@@ -2,14 +2,22 @@ import { useDroppable } from '@dnd-kit/core';
 import { SortableContext, useSortable, verticalListSortingStrategy } from '@dnd-kit/sortable';
 import type { BoardMemberState } from '@tandem/shared';
 import { Fragment, memo, useState, type FormEvent } from 'react';
+import { getMarkerSpec } from '../../design/markers';
 import {
   computeDropSlotIndex,
   makeColumnDropId,
   makeColumnSortId
 } from '../../lib/dragIntent';
-import { useColumn, useColumnCardIds, type BoardStore } from '../../state/boardStore';
+import {
+  useCard,
+  useColumn,
+  useColumnCardIds,
+  useColumnRemoteDrag,
+  type BoardStore
+} from '../../state/boardStore';
 import { Button } from '../Button';
 import { Input } from '../Input';
+import { MemberMarker } from '../MemberMarker';
 import { Popover } from '../Popover';
 import { CardItem } from './CardItem';
 
@@ -30,6 +38,32 @@ export interface ColumnViewProps {
   onCreateCard: (columnId: string, title: string) => void;
 }
 
+function RemoteDragSlot({
+  actorName,
+  markerIndex,
+  cardTitle
+}: {
+  actorName: string;
+  markerIndex: number;
+  cardTitle: string;
+}) {
+  const spec = getMarkerSpec(markerIndex);
+  return (
+    <div className="tandem-remote-drag-slot" data-remote-drag-slot="true" aria-hidden="true">
+      <div
+        className="tandem-drop-slot tandem-drop-slot--remote"
+        style={{ borderColor: spec.color }}
+      />
+      <div className="tandem-card tandem-remote-drag-ghost" style={{ borderColor: spec.color }}>
+        <div className="tandem-remote-drag-ghost__flag">
+          <MemberMarker markerIndex={spec.index} online name={actorName} showName size={12} />
+        </div>
+        <span className="tandem-card__title">{cardTitle}</span>
+      </div>
+    </div>
+  );
+}
+
 export const ColumnView = memo(function ColumnView({
   store,
   columnId,
@@ -48,6 +82,8 @@ export const ColumnView = memo(function ColumnView({
 }: ColumnViewProps) {
   const column = useColumn(store, columnId);
   const cardIds = useColumnCardIds(store, columnId);
+  const remoteDrag = useColumnRemoteDrag(store, columnId);
+  const remoteDragCard = useCard(store, remoteDrag?.cardId ?? '');
 
   const [renaming, setRenaming] = useState(false);
   const [titleDraft, setTitleDraft] = useState('');
@@ -115,6 +151,13 @@ export const ColumnView = memo(function ColumnView({
   const slotIndex = showDropSlot
     ? computeDropSlotIndex(cardIds, draggedCardId, dropSlotAfterCardId)
     : -1;
+
+  const remoteActor = remoteDrag ? membersById[remoteDrag.actorId] : undefined;
+  const showRemoteDrag = remoteDrag !== undefined && remoteDragCard !== undefined;
+  const remoteAnchorMatched =
+    showRemoteDrag &&
+    remoteDrag.afterCardId !== null &&
+    cardIds.includes(remoteDrag.afterCardId);
 
   return (
     <section
@@ -207,10 +250,19 @@ export const ColumnView = memo(function ColumnView({
               {showDropSlot && slotIndex === 0 ? (
                 <div className="tandem-drop-slot" data-drop-slot="true" aria-hidden="true" />
               ) : null}
+              {showRemoteDrag && remoteDrag.afterCardId === null ? (
+                <RemoteDragSlot
+                  actorName={remoteActor?.displayName ?? 'Teammate'}
+                  markerIndex={remoteActor?.markerIndex ?? 0}
+                  cardTitle={remoteDragCard.title}
+                />
+              ) : null}
+
               {cardIds.map((cardId) => {
                 const visibleIdx = visibleCards.indexOf(cardId);
                 const renderSlotAfter =
                   showDropSlot && visibleIdx !== -1 && slotIndex === visibleIdx + 1;
+                const renderRemoteAfter = showRemoteDrag && remoteDrag.afterCardId === cardId;
                 return (
                   <Fragment key={cardId}>
                     <CardItem
@@ -226,9 +278,24 @@ export const ColumnView = memo(function ColumnView({
                     {renderSlotAfter ? (
                       <div className="tandem-drop-slot" data-drop-slot="true" aria-hidden="true" />
                     ) : null}
+                    {renderRemoteAfter ? (
+                      <RemoteDragSlot
+                        actorName={remoteActor?.displayName ?? 'Teammate'}
+                        markerIndex={remoteActor?.markerIndex ?? 0}
+                        cardTitle={remoteDragCard.title}
+                      />
+                    ) : null}
                   </Fragment>
                 );
               })}
+
+              {showRemoteDrag && remoteDrag.afterCardId !== null && !remoteAnchorMatched ? (
+                <RemoteDragSlot
+                  actorName={remoteActor?.displayName ?? 'Teammate'}
+                  markerIndex={remoteActor?.markerIndex ?? 0}
+                  cardTitle={remoteDragCard.title}
+                />
+              ) : null}
             </div>
           )}
         </SortableContext>
@@ -244,6 +311,13 @@ export const ColumnView = memo(function ColumnView({
         >
           {showDropSlot && cardIds.length === 0 ? (
             <div className="tandem-drop-slot" data-drop-slot="true" aria-hidden="true" />
+          ) : null}
+          {showRemoteDrag && cardIds.length === 0 ? (
+            <RemoteDragSlot
+              actorName={remoteActor?.displayName ?? 'Teammate'}
+              markerIndex={remoteActor?.markerIndex ?? 0}
+              cardTitle={remoteDragCard.title}
+            />
           ) : null}
         </div>
       </div>

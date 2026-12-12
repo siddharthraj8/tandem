@@ -139,6 +139,29 @@ export async function createBoard(token: string, title: string): Promise<BoardLi
   return data.board;
 }
 
+export async function createDemoBoard(token: string): Promise<BoardListItem> {
+  const data = await requestJson('/demo', {
+    method: 'POST',
+    token,
+    schema: singleBoardResponseSchema
+  });
+  return data.board;
+}
+
+export async function startGuestDemoSession(): Promise<{
+  session: AuthResponse;
+  board: BoardListItem;
+}> {
+  const id = crypto.randomUUID();
+  const session = await registerAccount({
+    displayName: 'Sid',
+    email: `demo-${id}@tandem.demo`,
+    password: `${id}${crypto.randomUUID()}`
+  });
+  const board = await createDemoBoard(session.token);
+  return { session, board };
+}
+
 export async function renameBoard(
   token: string,
   boardId: string,

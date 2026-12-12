@@ -8,6 +8,7 @@ import { createRequestLoggerMiddleware } from './middleware/requestLogger.js';
 import { createRequireAuthMiddleware } from './middleware/requireAuth.js';
 import { createAuthRouter } from './routes/auth.js';
 import { createBoardsRouter } from './routes/boards.js';
+import { createDemoRouter } from './routes/demo.js';
 import { createHealthRouter, type DatabaseHealthCheck } from './routes/health.js';
 import { createInvitesRouter, type MemberJoinedEvent } from './routes/invites.js';
 import { createJwtService } from './services/auth/jwt.js';
@@ -87,6 +88,13 @@ export function createApp(options: CreateAppOptions): Express {
       requireAuth,
       inviteNow: options.inviteNow,
       onMemberJoined: options.onMemberJoined
+    })
+  );
+  app.use(
+    '/demo',
+    createDemoRouter({
+      sql: options.sql,
+      requireAuth
     })
   );
 

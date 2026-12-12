@@ -2,19 +2,34 @@ import { useState, type FormEvent } from 'react';
 import { Button } from '../components/Button';
 import { Input } from '../components/Input';
 import { MemberMarker } from '../components/MemberMarker';
-import { ApiRequestError, loginAccount } from '../net/apiClient';
+import { ApiRequestError, loginAccount, startGuestDemoSession } from '../net/apiClient';
 import type { AuthResponse } from '@tandem/shared';
 
 export interface SignInPageProps {
   onSuccess: (session: AuthResponse) => void;
+  onDemoStarted: (session: AuthResponse, boardId: string) => void;
   onSwitchToRegister: () => void;
 }
 
-export function SignInPage({ onSuccess, onSwitchToRegister }: SignInPageProps) {
+export function SignInPage({ onSuccess, onDemoStarted, onSwitchToRegister }: SignInPageProps) {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
+  const [startingDemo, setStartingDemo] = useState(false);
+
+  async function handleTryDemo() {
+    setErrorMessage(null);
+    setStartingDemo(true);
+    try {
+      const { session, board } = await startGuestDemoSession();
+      onDemoStarted(session, board.id);
+    } catch (err) {
+      setErrorMessage(err instanceof Error ? err.message : 'Could not start demo board.');
+    } finally {
+      setStartingDemo(false);
+    }
+  }
 
   async function handleSubmit(event: FormEvent) {
     event.preventDefault();
@@ -77,8 +92,15 @@ export function SignInPage({ onSuccess, onSwitchToRegister }: SignInPageProps) {
               value={password}
               onChange={(event) => setPassword(event.target.value)}
             />
-            <Button type="submit" disabled={submitting}>
+            <Button type="submit" disabled={submitting || startingDemo}>
               {submitting ? 'Signing in...' : 'Sign in'}
+            </Button>
+            <Button
+              variant="secondary"
+              disabled={submitting || startingDemo}
+              onClick={handleTryDemo}
+            >
+              {startingDemo ? 'Starting demo...' : 'Try the demo'}
             </Button>
           </form>
 

@@ -34,11 +34,26 @@ export interface BoardNotice {
   message: string;
 }
 
+export interface RemoteColumnDrag {
+  actorId: string;
+  cardId: string;
+  afterCardId: string | null;
+}
+
+export interface RemoteMoveHighlight {
+  actorId: string;
+  seq: number;
+}
+
 export interface EphemeralPresenceState {
   membersByUserId: Record<string, MemberPresence>;
+  editingUserByCardId: Record<string, string>;
+  draggedByCardId: Record<string, string>;
+  remoteDragByColumn: Record<string, RemoteColumnDrag>;
 }
 
 export interface BoardStoreState {
+  currentUserId: string | null;
   confirmed: BoardState | null;
   lastSeq: number;
   pending: PendingOpEntry[];
@@ -47,6 +62,7 @@ export interface BoardStoreState {
   needsHelloResync: boolean;
   view: BoardState | null;
   ephemeral: EphemeralPresenceState;
+  remoteMoveHighlights: Record<string, RemoteMoveHighlight>;
   lastNotice: BoardNotice | null;
   lastAnnouncement: string;
   descriptionConflict: DescriptionConflict | null;
@@ -56,6 +72,7 @@ export interface BoardStoreState {
 }
 
 export const INITIAL_BOARD_STORE_STATE: BoardStoreState = {
+  currentUserId: null,
   confirmed: null,
   lastSeq: 0,
   pending: [],
@@ -64,8 +81,12 @@ export const INITIAL_BOARD_STORE_STATE: BoardStoreState = {
   needsHelloResync: false,
   view: null,
   ephemeral: {
-    membersByUserId: {}
+    membersByUserId: {},
+    editingUserByCardId: {},
+    draggedByCardId: {},
+    remoteDragByColumn: {}
   },
+  remoteMoveHighlights: {},
   lastNotice: null,
   lastAnnouncement: '',
   descriptionConflict: null,
@@ -75,7 +96,7 @@ export const INITIAL_BOARD_STORE_STATE: BoardStoreState = {
 };
 
 export type BoardStoreAction =
-  | { type: 'INIT_SNAPSHOT'; state: BoardState; seq: number }
+  | { type: 'INIT_SNAPSHOT'; state: BoardState; seq: number; currentUserId?: string }
   | { type: 'ENQUEUE_OP'; entry: PendingOpEntry }
   | { type: 'RECEIVE_REPLAY'; ops: CommittedOpEnvelope[]; seq: number }
   | { type: 'RECEIVE_SNAPSHOT'; state: BoardState; seq: number }
@@ -216,6 +237,84 @@ function pruneBufferedBeforeSeq(
   return next;
 }
 
+function deriveEphemeralMaps(
+  members: readonly MemberPresence[],
+  currentUserId: string | null,
+  previous: EphemeralPresenceState
+): EphemeralPresenceState {
+  const membersByUserId: Record<string, MemberPresence> = {};
+  const editingUserByCardId: Record<string, string> = {};
+  const draggedByCardId: Record<string, string> = {};
+  const remoteDragByColumn: Record<string, RemoteColumnDrag> = {};
+
+  for (const member of members) {
+    membersByUserId[member.userId] = member;
+    if (!member.online || (currentUserId !== null && member.userId === currentUserId)) {
+      continue;
+    }
+    if (member.editingCardId && !editingUserByCardId[member.editingCardId]) {
+      editingUserByCardId[member.editingCardId] = member.userId;
+    }
+    if (member.drag) {
+      draggedByCardId[member.drag.cardId] = member.userId;
+      const existingColDrag = previous.remoteDragByColumn[member.drag.columnId];
+      if (
+        existingColDrag &&
+        existingColDrag.actorId === member.userId &&
+        existingColDrag.cardId === member.drag.cardId &&
+        existingColDrag.afterCardId === member.drag.afterCardId
+      ) {
+        remoteDragByColumn[member.drag.columnId] = existingColDrag;
+      } else if (!remoteDragByColumn[member.drag.columnId]) {
+        remoteDragByColumn[member.drag.columnId] = {
+          actorId: member.userId,
+          cardId: member.drag.cardId,
+          afterCardId: member.drag.afterCardId
+        };
+      }
+    }
+  }
+
+  return {
+    membersByUserId,
+    editingUserByCardId,
+    draggedByCardId,
+    remoteDragByColumn
+  };
+}
+
+function collectRemoteMoveHighlights(
+  existing: Record<string, RemoteMoveHighlight>,
+  envelopes: readonly CommittedOpEnvelope[],
+  localAckedOpIds: ReadonlySet<string>,
+  currentUserId: string | null
+): Record<string, RemoteMoveHighlight> {
+  let next = existing;
+  for (const envelope of envelopes) {
+    if (envelope.op.type === 'card.delete' && next[envelope.op.cardId]) {
+      if (next === existing) {
+        next = { ...existing };
+      }
+      delete next[envelope.op.cardId];
+      continue;
+    }
+    if (
+      envelope.op.type === 'card.move' &&
+      !localAckedOpIds.has(envelope.opId) &&
+      (currentUserId === null || envelope.actorId !== currentUserId)
+    ) {
+      if (next === existing) {
+        next = { ...existing };
+      }
+      next[envelope.op.cardId] = {
+        actorId: envelope.actorId,
+        seq: envelope.seq
+      };
+    }
+  }
+  return next;
+}
+
 export function boardReducer(
   state: BoardStoreState,
   action: BoardStoreAction
@@ -225,8 +324,10 @@ export function boardReducer(
       const pending = state.pending;
       const bufferedOps = pruneBufferedBeforeSeq(state.bufferedOps, action.seq);
       const view = recomputeView(action.state, pending);
+      const currentUserId = action.currentUserId ?? state.currentUserId;
       return {
         ...state,
+        currentUserId,
         confirmed: action.state,
         lastSeq: action.seq,
         bufferedOps,
@@ -419,6 +520,13 @@ export function boardReducer(
             flushed.confirmed.board.createdAt
           )
         : state.activityItems;
+      const localAcked = new Set<string>(hadPending ? [envelope.opId] : []);
+      const remoteMoveHighlights = collectRemoteMoveHighlights(
+        state.remoteMoveHighlights,
+        appliedEnvelopes,
+        localAcked,
+        state.currentUserId
+      );
 
       return {
         ...state,
@@ -429,6 +537,7 @@ export function boardReducer(
         resyncing: remainingBufferCount > 0,
         needsHelloResync: remainingBufferCount > 0 ? state.needsHelloResync : false,
         view: recomputeView(flushed.confirmed, flushed.pending),
+        remoteMoveHighlights,
         activityItems
       };
     }
@@ -530,15 +639,9 @@ export function boardReducer(
     }
 
     case 'RECEIVE_PRESENCE': {
-      const membersByUserId: Record<string, MemberPresence> = {};
-      for (const member of action.members) {
-        membersByUserId[member.userId] = member;
-      }
       return {
         ...state,
-        ephemeral: {
-          membersByUserId
-        }
+        ephemeral: deriveEphemeralMaps(action.members, state.currentUserId, state.ephemeral)
       };
     }
 

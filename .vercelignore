@@ -1,0 +1,14 @@
+api/src
+api/tests
+api/dist
+api/Dockerfile
+api/tsconfig.json
+api/tsconfig.typecheck.json
+api/vitest.config.ts
+tests
+docs
+docker
+docker-compose.yml
+playwright.config.ts
+render.yaml
+Dockerfile

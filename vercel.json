@@ -1,6 +1,7 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
-  "installCommand": "npm ci",
+  "framework": null,
+  "installCommand": "npm ci --workspace=shared --workspace=web --include-workspace-root",
   "buildCommand": "npm run build --workspace=shared && npm run build --workspace=web",
   "outputDirectory": "web/dist",
   "rewrites": [
